@@ -1,3 +1,4 @@
+import { acknowledgeStorageNotice } from './notice';
 import { expect } from '@playwright/test';
 
 export async function completeGuestOnboarding(page) {
@@ -21,6 +22,9 @@ export async function completeEmailOnboarding(page, options = {}) {
   const name = options.name || '스모크테스터';
 
   await page.goto('/login');
+  if (options.requireStorageNotice !== undefined) {
+    await acknowledgeStorageNotice(page, { required: options.requireStorageNotice });
+  }
   await page.getByRole('link', { name: '회원가입' }).click();
 
   await page.getByPlaceholder('이름 (선택)').fill(name);
@@ -37,7 +41,7 @@ export async function completeEmailOnboarding(page, options = {}) {
   await page.getByRole('button', { name: '시작하기' }).click();
 
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('button', { name: '꿈 기록하기', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^꿈 기록하기 / })).toBeVisible();
 
   return { email, password };
 }

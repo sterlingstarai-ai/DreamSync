@@ -80,7 +80,13 @@ export default function DreamCapture() {
       return;
     }
 
-    const dream = await createDream(content.trim());
+    // One record per day is a storage contract. New input must not silently erase
+    // the earlier scene when the user returns to the empty capture form.
+    const earlierContent = todayDreams[0]?.content?.trim();
+    const nextContent = earlierContent && earlierContent !== content.trim()
+      ? `${earlierContent}\n\n${content.trim()}`
+      : content.trim();
+    const dream = await createDream(nextContent);
     if (dream) {
       toast.success('꿈이 기록되었습니다', 'AI가 분석 중이에요');
       setContent('');
@@ -114,6 +120,7 @@ export default function DreamCapture() {
               </span>
             </div>
 
+            {todayDreams.length > 0 && <p className="mb-3 text-sm text-[var(--text-secondary)]">오늘 기록이 있어요. 저장하면 기존 내용을 유지하고 새 내용을 덧붙입니다.</p>}
             <Textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
