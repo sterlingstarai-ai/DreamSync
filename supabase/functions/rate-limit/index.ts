@@ -2,9 +2,11 @@
  * Rate Limit Edge Function
  * userId 기준 분당/일당 요청 제한
  *
- * 인메모리 Map 사용 — 콜드스타트 시 리셋됨
- * 프로덕션은 KV/Redis 전환 예정 (Phase 3+)
+ * HTTP 요청은 PostgreSQL RPC로 원자적으로 제한합니다.
+ * 아래 순수 메모리 로직은 로컬 테스트 기준 구현입니다.
  */
+
+import { consumeAIQuota } from '../_shared/database.ts';
 
 // ─── 설정 ──────────────────────────────────────────
 
@@ -101,7 +103,7 @@ const CORS_HEADERS = {
 
 function hasValidSharedSecret(req: Request): boolean {
   const expected = Deno.env.get('RATE_LIMIT_SHARED_SECRET');
-  if (!expected) return true;
+  if (!expected) return false;
   const received = req.headers.get('X-Rate-Limit-Secret');
   return received === expected;
 }
@@ -128,22 +130,22 @@ export async function handleRequest(req: Request): Promise<Response> {
   try {
     const { userId } = await req.json();
 
-    if (!userId || typeof userId !== 'string') {
+    if (typeof userId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(userId)) {
       return new Response(JSON.stringify({ error: 'userId required' }), {
         status: 400,
         headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
       });
     }
 
-    const result = checkRateLimit(userId);
+    const result = await consumeAIQuota(userId);
 
     return new Response(JSON.stringify(result), {
       status: result.allowed ? 200 : 429,
       headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
     });
   } catch {
-    return new Response(JSON.stringify({ error: 'Invalid request' }), {
-      status: 400,
+    return new Response(JSON.stringify({ error: 'Rate limit service unavailable' }), {
+      status: 503,
       headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
     });
   }

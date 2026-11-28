@@ -41,6 +41,11 @@ jobs:
       - uses: denoland/setup-deno@v1
         with:
           deno-version: v2.x
+      - name: Check Edge Function entry points
+        run: |
+          deno check supabase/functions/ai-proxy/index.ts \
+            supabase/functions/rate-limit/index.ts \
+            supabase/functions/audit-log/index.ts
       - name: Rate limit tests
         run: deno test supabase/functions/rate-limit/logic.test.ts
       - name: Audit log tests

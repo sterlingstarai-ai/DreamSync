@@ -3,8 +3,10 @@
  * AI 호출 메타데이터 로깅 (원문 저장 절대 금지)
  *
  * 입력: { userId, action, contentLength, contentHash, latencyMs, success, errorCode? }
- * Phase 2에서 supabase.from('audit_logs').insert() 전환 예정
+ * 검증한 메타데이터만 ai_audit_logs에 영속 저장합니다.
  */
+
+import { saveAuditEntry } from '../_shared/database.ts';
 
 // ─── 보안: 민감 필드 목록 ──────────────────────────
 
@@ -60,15 +62,18 @@ const ALLOWED_FIELDS = [
 ];
 
 function validateAuditEntry(data: Record<string, unknown>): string | null {
-  if (!data.userId || typeof data.userId !== 'string') {
+  if (typeof data.userId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(data.userId)) {
     return 'userId required';
   }
-  if (!data.action || typeof data.action !== 'string') {
+  if (!['analyzeDream', 'generateForecast'].includes(String(data.action))) {
     return 'action required';
   }
-  if (typeof data.contentLength !== 'number') {
+  if (!Number.isInteger(data.contentLength) || Number(data.contentLength) < 0) {
     return 'contentLength must be a number';
   }
+  if (typeof data.contentHash !== 'string' || !/^[a-f0-9]{16}$/.test(data.contentHash)) return 'invalid contentHash';
+  if (typeof data.latencyMs !== 'number' || !Number.isFinite(data.latencyMs) || data.latencyMs < 0) return 'invalid latencyMs';
+  if (data.errorCode !== undefined && (typeof data.errorCode !== 'string' || !/^[A-Z_]{1,50}$/.test(data.errorCode))) return 'invalid errorCode';
   if (typeof data.success !== 'boolean') {
     return 'success must be a boolean';
   }
@@ -85,7 +90,7 @@ const CORS_HEADERS = {
 
 function hasValidSharedSecret(req: Request): boolean {
   const expected = Deno.env.get('AUDIT_LOG_SHARED_SECRET');
-  if (!expected) return true;
+  if (!expected) return false;
   const received = req.headers.get('X-Audit-Log-Secret');
   return received === expected;
 }
@@ -134,16 +139,15 @@ export async function handleRequest(req: Request): Promise<Response> {
       }
     }
 
-    // Phase 1: console.log (Phase 2: supabase.from('audit_logs').insert())
-    console.log('[audit-log]', JSON.stringify(entry));
+    await saveAuditEntry(entry);
 
     return new Response(JSON.stringify({ logged: true }), {
       status: 200,
       headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
     });
   } catch {
-    return new Response(JSON.stringify({ error: 'Invalid request' }), {
-      status: 400,
+    return new Response(JSON.stringify({ error: 'Audit log unavailable' }), {
+      status: 503,
       headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
     });
   }

@@ -27,6 +27,7 @@ export interface DreamAnalysis {
   intensity: number;
   interpretation: string;
   actionSuggestion?: string;
+  reflectionQuestions?: string[];
 }
 
 export interface ForecastPrediction {
@@ -68,7 +69,7 @@ function isString(v: unknown): v is string {
 }
 
 function isNumber(v: unknown): v is number {
-  return typeof v === 'number' && !Number.isNaN(v);
+  return typeof v === 'number' && Number.isFinite(v);
 }
 
 function inRange(v: number, min: number, max: number): boolean {
@@ -81,11 +82,11 @@ function inRange(v: number, min: number, max: number): boolean {
 export function validateAnalyzeDreamRequest(
   payload: unknown,
 ): { valid: true } | { valid: false; error: string } {
-  if (!payload || typeof payload !== 'object') {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return { valid: false, error: 'payload must be an object' };
   }
   const p = payload as Record<string, unknown>;
-  if (!isString(p.content) || p.content.length === 0) {
+  if (!isString(p.content) || p.content.trim().length < 10) {
     return { valid: false, error: 'payload.content must be a non-empty string' };
   }
   if (p.content.length > 5000) {
@@ -100,8 +101,23 @@ export function validateAnalyzeDreamRequest(
 export function validateForecastRequest(
   payload: unknown,
 ): { valid: true } | { valid: false; error: string } {
-  if (!payload || typeof payload !== 'object') {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return { valid: false, error: 'payload must be an object' };
+  }
+  const p = payload as Record<string, unknown>;
+  for (const key of ['recentDreams', 'recentCheckIns']) {
+    if (p[key] !== undefined && (!Array.isArray(p[key]) || (p[key] as unknown[]).length > 14
+      || (p[key] as unknown[]).some(item => !item || typeof item !== 'object' || Array.isArray(item)))) {
+      return { valid: false, error: `${key} must be an array of at most 14 records` };
+    }
+  }
+  for (const key of ['avgCondition', 'avgStress']) {
+    if (p[key] !== undefined && (!isNumber(p[key]) || !inRange(p[key] as number, 1, 5))) {
+      return { valid: false, error: `${key} must be number(1-5)` };
+    }
+  }
+  if (JSON.stringify(p).length > 50000) {
+    return { valid: false, error: 'forecast payload is too large' };
   }
   return { valid: true };
 }
@@ -121,7 +137,9 @@ export function validateAnalysisResponse(
     return { valid: false, error: 'symbols must be array(1..10)' };
   }
   for (const s of d.symbols as Record<string, unknown>[]) {
-    if (!isString(s.name) || !isString(s.meaning)) {
+    if (!s || !isString(s.name) || !s.name.trim() || !isString(s.meaning) || !s.meaning.trim()
+      || (s.frequency !== undefined && (!Number.isInteger(s.frequency) || (s.frequency as number) < 1))
+      || (s.personalMeaning !== undefined && !isString(s.personalMeaning))) {
       return { valid: false, error: 'each symbol needs name and meaning strings' };
     }
   }
@@ -130,12 +148,12 @@ export function validateAnalysisResponse(
     return { valid: false, error: 'emotions must be array(1..5)' };
   }
   for (const e of d.emotions as Record<string, unknown>[]) {
-    if (!isString(e.name) || !isNumber(e.intensity) || !inRange(e.intensity, 1, 10)) {
+    if (!e || !isString(e.name) || !e.name.trim() || (e.color !== undefined && !isString(e.color)) || !isNumber(e.intensity) || !inRange(e.intensity, 1, 10)) {
       return { valid: false, error: 'each emotion needs name(string) and intensity(1-10)' };
     }
   }
 
-  if (!Array.isArray(d.themes) || d.themes.length < 1 || d.themes.length > 5) {
+  if (!Array.isArray(d.themes) || d.themes.length < 1 || d.themes.length > 5 || !d.themes.every(isString)) {
     return { valid: false, error: 'themes must be array(1..5)' };
   }
 
@@ -147,6 +165,10 @@ export function validateAnalysisResponse(
     return { valid: false, error: 'interpretation must be string(10..500)' };
   }
 
+  if ((d.actionSuggestion !== undefined && !isString(d.actionSuggestion))
+    || (d.reflectionQuestions !== undefined && (!Array.isArray(d.reflectionQuestions) || !d.reflectionQuestions.every(isString)))) {
+    return { valid: false, error: 'invalid optional analysis fields' };
+  }
   return { valid: true };
 }
 
@@ -170,10 +192,10 @@ export function validateForecastResponse(
   if (!isString(d.summary) || d.summary.length < 10 || d.summary.length > 300) {
     return { valid: false, error: 'summary must be string(10..300)' };
   }
-  if (!Array.isArray(d.risks) || d.risks.length > 3) {
+  if (!Array.isArray(d.risks) || d.risks.length > 3 || !d.risks.every(isString)) {
     return { valid: false, error: 'risks must be array(0..3)' };
   }
-  if (!Array.isArray(d.suggestions) || d.suggestions.length < 1 || d.suggestions.length > 4) {
+  if (!Array.isArray(d.suggestions) || d.suggestions.length < 1 || d.suggestions.length > 4 || !d.suggestions.every(isString)) {
     return { valid: false, error: 'suggestions must be array(1..4)' };
   }
 
