@@ -9,6 +9,11 @@ import { setAIAdapter } from '../lib/adapters';
 import RemoteFlagsAdapter from '../lib/adapters/flags/remote';
 import { getPlatformLabel } from '../lib/platform';
 import logger from '../lib/utils/logger';
+let remoteRequest = 0;
+
+function applyAIFlag(enabled) {
+  setAIAdapter(enabled ? 'edge' : (import.meta.env.VITE_AI || 'mock'));
+}
 
 function getCurrentPlatform() {
   return getPlatformLabel();
@@ -75,7 +80,7 @@ const useFeatureFlagStore = create(
 
         // Edge AI 플래그는 어댑터를 즉시 전환
         if (key === 'edgeAI') {
-          setAIAdapter(value ? 'edge' : 'mock');
+          applyAIFlag(value);
         }
       },
 
@@ -95,7 +100,7 @@ const useFeatureFlagStore = create(
         });
 
         if (typeof validFlags.edgeAI === 'boolean') {
-          setAIAdapter(validFlags.edgeAI ? 'edge' : 'mock');
+          applyAIFlag(validFlags.edgeAI);
         }
       },
 
@@ -126,7 +131,7 @@ const useFeatureFlagStore = create(
         });
 
         if (key === 'edgeAI') {
-          setAIAdapter(nextValue ? 'edge' : 'mock');
+          applyAIFlag(nextValue);
         }
       },
 
@@ -136,12 +141,14 @@ const useFeatureFlagStore = create(
        * @returns {Promise<Object>}
        */
       refreshRemoteFlags: async (userId) => {
+        const request = ++remoteRequest;
         if (import.meta.env.VITE_FLAGS !== 'remote') {
           return get().flags;
         }
 
         try {
           const remoteFlags = await RemoteFlagsAdapter.getFlags(userId);
+          if (request !== remoteRequest) return get().flags;
           const platform = get().platform;
           const nextFlags = {
             ...DEFAULT_FEATURE_FLAGS,
@@ -154,9 +161,10 @@ const useFeatureFlagStore = create(
             lastRemoteError: null,
           });
 
-          setAIAdapter(nextFlags.edgeAI ? 'edge' : 'mock');
+          applyAIFlag(nextFlags.edgeAI);
           return nextFlags;
         } catch (error) {
+          if (request !== remoteRequest) return get().flags;
           const message = error?.message || '원격 플래그를 불러오지 못했습니다.';
           set({ lastRemoteError: message });
           logger.error('[FeatureFlags] Remote sync failed:', error);
@@ -192,6 +200,7 @@ const useFeatureFlagStore = create(
        * 플래그 초기화
        */
       resetFlags: () => {
+        remoteRequest += 1;
         set({
           flags: { ...DEFAULT_FEATURE_FLAGS },
           lastRemoteSyncAt: null,

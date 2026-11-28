@@ -7,12 +7,13 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { zustandStorage } from '../lib/adapters/storage';
-import { getTodayString } from '../lib/utils/date';
+import useAuthStore from './useAuthStore';
+import { getTodayString, getRecentDays } from '../lib/utils/date';
 
 const useSleepStore = create(
   persist(
     (set, get) => ({
-      /** @type {import('../lib/health/schemas').WearableSleepSummary[]} */
+      /** @type {(import('../lib/health/schemas').WearableSleepSummary & { userId: string })[]} */
       summaries: [],
 
       /**
@@ -24,16 +25,18 @@ const useSleepStore = create(
        *
        * @param {import('../lib/health/schemas').WearableSleepSummary} summary
        */
-      setSleepSummary: (summary) => {
+      setSleepSummary: (summary, userId = useAuthStore.getState().user?.id) => {
+        if (!userId) return;
+        const ownedSummary = { ...summary, userId };
         set((state) => {
-          const existing = state.summaries.find(s => s.date === summary.date);
+          const existing = state.summaries.find(s => s.date === summary.date && s.userId === userId);
 
           if (existing) {
             // 사용자 수정이 우선: manual은 항상 우선, 자동값은 manual이 없을 때만
             if (summary.source === 'manual' || existing.source !== 'manual') {
               return {
                 summaries: state.summaries.map(s =>
-                  s.date === summary.date ? summary : s
+                  s.date === summary.date && s.userId === userId ? ownedSummary : s
                 ),
               };
             }
@@ -42,7 +45,7 @@ const useSleepStore = create(
           }
 
           return {
-            summaries: [summary, ...state.summaries].slice(0, 90), // 최대 90일
+            summaries: [ownedSummary, ...state.summaries],
           };
         });
       },
@@ -51,9 +54,9 @@ const useSleepStore = create(
        * 여러 수면 요약 일괄 저장 (동기화용)
        * @param {import('../lib/health/schemas').WearableSleepSummary[]} newSummaries
        */
-      setSleepSummaries: (newSummaries) => {
+      setSleepSummaries: (newSummaries, userId = useAuthStore.getState().user?.id) => {
         for (const summary of newSummaries) {
-          get().setSleepSummary(summary);
+          get().setSleepSummary(summary, userId);
         }
       },
 
@@ -62,16 +65,16 @@ const useSleepStore = create(
        * @param {string} date - YYYY-MM-DD
        * @returns {import('../lib/health/schemas').WearableSleepSummary | undefined}
        */
-      getSummaryByDate: (date) => {
-        return get().summaries.find(s => s.date === date);
+      getSummaryByDate: (date, userId = useAuthStore.getState().user?.id) => {
+        return get().summaries.find(s => s.date === date && Boolean(userId) && s.userId === userId);
       },
 
       /**
        * 오늘 수면 요약
        * @returns {import('../lib/health/schemas').WearableSleepSummary | undefined}
        */
-      getTodaySummary: () => {
-        return get().getSummaryByDate(getTodayString());
+      getTodaySummary: (userId = useAuthStore.getState().user?.id) => {
+        return get().getSummaryByDate(getTodayString(), userId);
       },
 
       /**
@@ -79,14 +82,11 @@ const useSleepStore = create(
        * @param {number} days
        * @returns {import('../lib/health/schemas').WearableSleepSummary[]}
        */
-      getRecentSummaries: (days = 7) => {
-        const now = new Date();
-        const cutoff = new Date(now);
-        cutoff.setDate(cutoff.getDate() - days);
-        const cutoffStr = cutoff.toISOString().split('T')[0];
-
+      getRecentSummaries: (days = 7, userId = useAuthStore.getState().user?.id) => {
+        if (!userId) return [];
+        const dates = new Set(getRecentDays(days));
         return get().summaries
-          .filter(s => s.date >= cutoffStr)
+          .filter(s => s.userId === userId && dates.has(s.date))
           .sort((a, b) => b.date.localeCompare(a.date));
       },
 
@@ -95,8 +95,8 @@ const useSleepStore = create(
        * @param {number} days
        * @returns {number} 0-100
        */
-      getCoverage: (days = 7) => {
-        const recent = get().getRecentSummaries(days);
+      getCoverage: (days = 7, userId = useAuthStore.getState().user?.id) => {
+        const recent = get().getRecentSummaries(days, userId);
         return Math.round((recent.length / days) * 100);
       },
 
@@ -104,8 +104,8 @@ const useSleepStore = create(
        * 웨어러블 데이터 존재 여부 (최근 7일)
        * @returns {boolean}
        */
-      hasWearableData: () => {
-        return get().getRecentSummaries(7).some(
+      hasWearableData: (userId = useAuthStore.getState().user?.id) => {
+        return get().getRecentSummaries(7, userId).some(
           s => s.source === 'healthkit' || s.source === 'healthconnect'
         );
       },

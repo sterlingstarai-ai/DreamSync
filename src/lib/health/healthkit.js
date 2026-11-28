@@ -4,23 +4,23 @@
  * 플랫폼별 provider를 자동 선택하고, 기존 API와 호환되는 facade 제공.
  *
  * Provider 구조:
- * - MockProvider: 개발/테스트용
- * - HealthKitProvider: iOS (Phase 2, capacitor-health-extended)
- * - HealthConnectProvider: Android (Phase 2, capacitor-health-extended)
+ * - Native providers: 설치된 브리지가 없으면 명시적으로 연결 불가
+ * - MockProvider: setWearableProvider로 테스트에서만 명시적으로 주입
  *
  * 선택 로직:
- * - 네이티브 플러그인이 실제로 동작하면 → 네이티브 provider
- * - 플러그인 미설치/웹 → MockProvider fallback
+ * - 네이티브 플랫폼별 provider, 웹은 지원 불가 provider
  */
 
 import { Capacitor } from '@capacitor/core';
 import logger from '../utils/logger';
-import MockWearableProvider from './mockProvider';
+import UnavailableWebProvider from './unavailableProvider';
+import { getTodayString, getDaysAgo, toDateString } from '../utils/date';
+import { WearableSleepSummarySchema } from './schemas';
 import HealthKitProvider from './healthkitProvider';
 import HealthConnectProvider from './healthConnectProvider';
 
 /** @type {import('./IWearableProvider').IWearableProvider} */
-let activeProvider = MockWearableProvider;
+let activeProvider = null;
 
 /**
  * 플랫폼 확인
@@ -35,12 +35,11 @@ export function getHealthPlatform() {
 
 /**
  * 현재 플랫폼에 맞는 provider 선택
- * 네이티브 플러그인 없으면 Mock fallback
  *
  * @returns {import('./IWearableProvider').IWearableProvider}
  */
 export function getWearableProvider() {
-  return activeProvider;
+  return activeProvider || initWearableProvider();
 }
 
 /**
@@ -56,8 +55,8 @@ export function initWearableProvider() {
     activeProvider = HealthConnectProvider;
     logger.log('[Wearable] Health Connect provider 선택');
   } else {
-    activeProvider = MockWearableProvider;
-    logger.log('[Wearable] Mock provider 선택 (웹 환경)');
+    activeProvider = UnavailableWebProvider;
+    logger.log('[Wearable] 웹 건강 연동 미지원');
   }
 
   return activeProvider;
@@ -78,7 +77,7 @@ export function setWearableProvider(provider) {
  * @returns {Promise<{ granted: boolean, reason?: string, platform?: string }>}
  */
 export async function requestHealthPermissions() {
-  const result = await activeProvider.requestPermissions();
+  const result = await getWearableProvider().requestPermissions();
   return { ...result, platform: getHealthPlatform() };
 }
 
@@ -89,9 +88,9 @@ export async function requestHealthPermissions() {
  * @returns {Promise<import('./schemas').WearableSleepSummary[]>}
  */
 export async function getSleepData(startDate, endDate) {
-  const start = typeof startDate === 'string' ? startDate : startDate.toISOString().split('T')[0];
-  const end = typeof endDate === 'string' ? endDate : endDate.toISOString().split('T')[0];
-  return activeProvider.getSleepSummaries(start, end);
+  const start = typeof startDate === 'string' ? startDate : toDateString(startDate);
+  const end = typeof endDate === 'string' ? endDate : toDateString(endDate);
+  return getWearableProvider().getSleepSummaries(start, end);
 }
 
 /**
@@ -99,8 +98,8 @@ export async function getSleepData(startDate, endDate) {
  * @returns {Promise<import('./schemas').WearableSleepSummary | null>}
  */
 export async function getTodaySleepData() {
-  const today = new Date().toISOString().split('T')[0];
-  return activeProvider.getSleepSummary(today);
+  const today = getTodayString();
+  return getWearableProvider().getSleepSummary(today);
 }
 
 /**
@@ -108,12 +107,16 @@ export async function getTodaySleepData() {
  * @returns {Promise<import('./schemas').WearableStatus>}
  */
 export async function checkHealthConnection() {
-  return activeProvider.getStatus();
+  return getWearableProvider().getStatus();
+}
+
+export async function disconnectHealth() {
+  await getWearableProvider().disconnect();
 }
 
 /**
  * 건강 데이터 동기화 (최근 7일)
- * @returns {Promise<{ success: boolean, syncedAt?: Date, recordCount?: number, reason?: string }>}
+ * @returns {Promise<{ success: boolean, syncedAt?: Date, recordCount?: number, reason?: string, summaries?: import('./schemas').WearableSleepSummary[] }>}
  */
 export async function syncHealthData() {
   const platform = getHealthPlatform();
@@ -121,17 +124,18 @@ export async function syncHealthData() {
     return { success: false, reason: 'web-not-supported' };
   }
 
-  const endDate = new Date().toISOString().split('T')[0];
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - 7);
-  const startStr = startDate.toISOString().split('T')[0];
+  const status = await checkHealthConnection();
+  if (!status.connected) return { success: false, reason: status.error || '건강 앱에 먼저 연결해주세요.' };
+  const endDate = getTodayString();
+  const startStr = getDaysAgo(6);
 
-  const sleepData = await activeProvider.getSleepSummaries(startStr, endDate);
+  const sleepData = await getWearableProvider().getSleepSummaries(startStr, endDate);
 
   return {
     success: true,
     syncedAt: new Date(),
     recordCount: sleepData.length,
+    summaries: sleepData.map(summary => WearableSleepSummarySchema.parse(summary)),
   };
 }
 
@@ -144,5 +148,6 @@ export default {
   getSleepData,
   getTodaySleepData,
   checkHealthConnection,
+  disconnectHealth,
   syncHealthData,
 };

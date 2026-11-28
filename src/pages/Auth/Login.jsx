@@ -3,7 +3,7 @@
  */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Mail, Lock, Moon, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Lock, Mail, Moon, ShieldCheck } from 'lucide-react';
 import { Button, Input } from '../../components/common';
 import useAuth from '../../hooks/useAuth';
 
@@ -29,32 +29,51 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-primary)]">
-      {/* Hero Section */}
-      <div className="flex-1 flex flex-col items-center justify-center px-6 py-12">
-        {/* Logo */}
-        <div className="relative mb-8">
-          <div className="w-20 h-20 rounded-3xl bg-gradient-to-br from-violet-600 to-blue-500 flex items-center justify-center shadow-lg shadow-violet-500/30">
-            <Moon className="w-10 h-10 text-white" />
+    <main className="auth-shell min-h-[100dvh]">
+      <div className="auth-layout min-h-[100dvh]">
+        <section className="auth-story" aria-labelledby="login-intro-title">
+          <div className="flex items-center gap-3">
+            <div className="auth-brand-mark" aria-hidden="true">
+              <Moon className="w-6 h-6" />
+            </div>
+            <p className="text-sm font-semibold text-[var(--ink-primary)]">DreamSync</p>
           </div>
-          <div className="absolute -top-1 -right-1">
-            <Sparkles className="w-6 h-6 text-amber-400" />
+
+          <h1 id="login-intro-title" className="auth-display">
+            <span className="block">어젯밤의 꿈을</span>
+            <span className="block whitespace-nowrap">오늘의 방향으로.</span>
+          </h1>
+          <p className="max-w-[34rem] text-[1.0625rem] leading-7 text-[var(--ink-secondary)]">
+            <span className="block">꿈과 감정, 컨디션을 함께 기록해보세요.</span>
+            <span className="block">반복되는 흐름에서 오늘의 방향을 찾아드려요.</span>
+          </p>
+
+          <div className="auth-benefits" aria-label="주요 기능">
+            <div className="auth-benefit">
+              <span className="auth-benefit-icon" aria-hidden="true"><Check className="w-4 h-4" /></span>
+              <span>30초 기록으로 시작하는 가벼운 루틴</span>
+            </div>
+            <div className="auth-benefit">
+              <span className="auth-benefit-icon" aria-hidden="true"><Check className="w-4 h-4" /></span>
+              <span>꿈과 컨디션 사이의 개인 패턴 발견</span>
+            </div>
+            <div className="auth-benefit">
+              <span className="auth-benefit-icon" aria-hidden="true"><ShieldCheck className="w-4 h-4" /></span>
+              <span>의료 조언이 아닌, 나를 이해하기 위한 참고 기록</span>
+            </div>
           </div>
-        </div>
+        </section>
 
-        {/* Title */}
-        <h1 className="text-3xl font-bold text-[var(--text-primary)] mb-2">
-          DreamSync
-        </h1>
-        <p className="text-[var(--text-secondary)] text-center mb-8">
-          당신의 꿈과 감정을 연결하는
-          <br />
-          패턴 기반 웰니스 코파일럿
-        </p>
+        <section className="auth-panel" aria-labelledby="login-title">
+          <div className="mb-7">
+            <p className="page-header-eyebrow mb-2">다시 만나 반가워요</p>
+            <h2 id="login-title" className="text-[1.75rem] font-bold tracking-[-0.025em]">기록 이어보기</h2>
+            <p className="mt-2 text-sm">저장한 기록과 오늘의 인사이트를 이어서 확인하세요.</p>
+          </div>
 
-        {/* Login Form */}
-        <form onSubmit={handleSubmit} className="w-full max-w-sm space-y-4">
+          <form id="login-form" onSubmit={handleSubmit} className="w-full space-y-4">
           <Input
+            label="이메일"
             type="email"
             placeholder="이메일"
             value={email}
@@ -64,6 +83,7 @@ export default function Login() {
           />
 
           <Input
+            label="비밀번호"
             type="password"
             placeholder="비밀번호"
             value={password}
@@ -73,7 +93,7 @@ export default function Login() {
           />
 
           {error && (
-            <p className="text-sm text-red-400 text-center">{error}</p>
+            <p className="rounded-xl bg-red-50 px-3 py-2.5 text-sm text-[var(--status-error)]" role="alert">{error}</p>
           )}
 
           <Button
@@ -82,20 +102,13 @@ export default function Login() {
             size="lg"
             loading={isLoading}
           >
-            로그인
+            로그인 <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Button>
-        </form>
 
-        {/* Divider */}
-        <div className="flex items-center gap-4 w-full max-w-sm my-6">
-          <div className="flex-1 h-px bg-[var(--border-color)]" />
-          <span className="text-sm text-[var(--text-muted)]">또는</span>
-          <div className="flex-1 h-px bg-[var(--border-color)]" />
-        </div>
+          <div className="auth-divider my-6">또는</div>
 
-        {/* Social Login (Placeholder) */}
-        <div className="w-full max-w-sm space-y-3">
           <Button
+            type="button"
             variant="secondary"
             fullWidth
             size="lg"
@@ -104,27 +117,25 @@ export default function Login() {
               const credentials = { email: 'guest@dreamsync.app', password: 'guest123' };
               const signedIn = await signIn(credentials);
               if (!signedIn.success) {
-                await signUp({ ...credentials, name: 'Guest' });
+                await signUp({ ...credentials, name: '게스트' });
               }
             }}
           >
             게스트로 시작하기
           </Button>
-        </div>
-      </div>
-
-      {/* Footer */}
-      <div className="px-6 py-8 text-center safe-area-bottom">
-        <p className="text-[var(--text-secondary)]">
-          계정이 없으신가요?{' '}
+          <p className="mt-6 text-center text-sm text-[var(--text-secondary)]">
+            처음이신가요?{' '}
           <Link
             to="/signup"
-            className="text-violet-400 font-medium hover:text-violet-300 transition-colors"
+              className="font-semibold text-[var(--action-primary)] hover:text-[var(--action-hover)]"
           >
-            회원가입
+              회원가입
           </Link>
-        </p>
+          </p>
+        </form>
+        <Link to="/privacy" className="mt-4 flex min-h-11 items-center justify-center text-sm text-[var(--action-primary)]">개인정보 안내</Link>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }

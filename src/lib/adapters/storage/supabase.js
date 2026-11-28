@@ -13,6 +13,7 @@ import { createClient } from '@supabase/supabase-js';
 import logger from '../../utils/logger';
 
 let supabase = null;
+let retireSessionStorage = null;
 
 function isValidDate(value) {
   return Number.isFinite(new Date(value).getTime());
@@ -341,7 +342,27 @@ function getClient() {
     throw new Error('Supabase credentials not configured');
   }
 
-  supabase = createClient(url, key);
+  // Preserve Supabase's existing default key while allowing a deleted client's
+  // late refresh to be fenced off before its persisted credentials are erased.
+  const storageKey = `sb-${new URL(url).hostname.split('.')[0]}-auth-token`;
+  let retired = false;
+  supabase = createClient(url, key, { auth: {
+    storageKey,
+    storage: {
+      getItem: name => retired ? null : localStorage.getItem(name),
+      setItem: (name, value) => { if (!retired) localStorage.setItem(name, value); },
+      removeItem: name => { if (!retired) localStorage.removeItem(name); },
+    },
+  } });
+  retireSessionStorage = async (expectedUserId) => {
+    const storedUserId = JSON.parse(localStorage.getItem(storageKey) || 'null')?.user?.id;
+    if (storedUserId && storedUserId !== expectedUserId) throw new Error('사용자 세션이 변경되었습니다.');
+    retired = true;
+    await supabase.auth.stopAutoRefresh();
+    for (const name of [storageKey, `${storageKey}-code-verifier`, `${storageKey}-user`]) localStorage.removeItem(name);
+    supabase = null;
+    retireSessionStorage = null;
+  };
   return supabase;
 }
 
@@ -354,9 +375,9 @@ function upsertEntityRow(client, entity, row) {
   return client.from(definition.table).upsert(row, getEntityUpsertOptions(entity));
 }
 
-async function signUp(email, password) {
+async function signUp(email, password, metadata = {}) {
   const client = getClient();
-  const { data, error } = await client.auth.signUp({ email, password });
+  const { data, error } = await client.auth.signUp({ email, password, options: { data: metadata } });
   if (error) throw error;
   return data;
 }
@@ -374,11 +395,55 @@ async function signOut() {
   if (error) throw error;
 }
 
+async function updateUserMetadata(metadata, expectedUserId) {
+  const client = getClient();
+  const { data: sessionData, error: sessionError } = await client.auth.getSession();
+  if (sessionError) throw sessionError;
+  if (!expectedUserId || sessionData.session?.user?.id !== expectedUserId) {
+    throw new Error('사용자 세션이 변경되었습니다.');
+  }
+  const { data, error } = await client.auth.updateUser({ data: metadata });
+  if (error) throw error;
+  return data.user;
+}
+
 async function getSession() {
   const client = getClient();
   const { data, error } = await client.auth.getSession();
   if (error) throw error;
   return data.session;
+}
+
+/** The endpoint derives the target from the JWT; no account id is sent in its body. */
+async function deleteAccount(expectedUserId) {
+  const client = getClient();
+  let deadline;
+  const session = await Promise.race([
+    getSession(),
+    new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('본인 인증 확인이 지연되고 있습니다. 잠시 후 다시 시도해주세요.')), 8000);
+    }),
+  ]).finally(() => clearTimeout(deadline));
+  if (!expectedUserId || session?.user?.id !== expectedUserId || !session.access_token) {
+    throw new Error('본인 계정으로 다시 로그인한 후 삭제해주세요.');
+  }
+  const { data, error } = await client.functions.invoke('delete-account', {
+    body: {},
+    headers: { Authorization: `Bearer ${session.access_token}` },
+    timeout: 15000,
+  });
+  if (error || data?.success !== true) {
+    throw new Error('서버 계정 삭제를 확인하지 못했습니다. 인터넷 연결을 확인한 후 다시 시도해주세요.');
+  }
+  return { success: true };
+}
+
+/** No network logout is needed after auth deletion; erase only this SDK session. */
+async function clearDeletedSession(expectedUserId) {
+  if (!expectedUserId) throw new Error('삭제할 사용자 정보가 없습니다.');
+  // The auth store also calls this when resuming a durably confirmed deletion.
+  if (!supabase) getClient();
+  await retireSessionStorage(expectedUserId);
 }
 
 async function saveDream(dream) {
@@ -410,6 +475,7 @@ async function getDreams(userId, options = {}) {
     query = query.lte('dream_date', toDateString(options.endDate));
   }
 
+  if (options.signal) query = query.abortSignal(options.signal);
   const { data, error } = await query;
   if (error) throw error;
   return (data || []).map((row) => deserializeEntityRecord('dreams', row));
@@ -470,6 +536,7 @@ async function getDailyLogs(userId, options = {}) {
     query = query.lte('log_date', toDateString(options.endDate));
   }
 
+  if (options.signal) query = query.abortSignal(options.signal);
   const { data, error } = await query;
   if (error) throw error;
   return (data || []).map((row) => deserializeEntityRecord('daily_logs', row));
@@ -504,6 +571,7 @@ async function getForecasts(userId, options = {}) {
     query = query.lte('forecast_date', toDateString(options.endDate));
   }
 
+  if (options.signal) query = query.abortSignal(options.signal);
   const { data, error } = await query;
   if (error) throw error;
   return (data || []).map((row) => deserializeEntityRecord('forecasts', row));
@@ -532,6 +600,7 @@ async function getSymbols(userId, options = {}) {
     query = query.limit(options.limit);
   }
 
+  if (options.signal) query = query.abortSignal(options.signal);
   const { data, error } = await query;
   if (error) throw error;
   return (data || []).map((row) => deserializeEntityRecord('personal_symbols', row));
@@ -548,6 +617,7 @@ async function getCoachPlans(userId, options = {}) {
     query = query.limit(options.limit);
   }
 
+  if (options.signal) query = query.abortSignal(options.signal);
   const { data, error } = await query;
   if (error) throw error;
   return (data || []).map((row) => deserializeEntityRecord('coach_plans', row));
@@ -601,7 +671,7 @@ async function syncPendingChanges(changes) {
   return { succeeded, failed };
 }
 
-async function pullBootstrapData(userId) {
+async function pullBootstrapData(userId, options = {}) {
   if (!userId) {
     return {
       dreams: [],
@@ -613,11 +683,11 @@ async function pullBootstrapData(userId) {
   }
 
   const [dreams, dailyLogs, forecasts, personalSymbols, coachPlans] = await Promise.all([
-    getDreams(userId, { includeDeleted: true }),
-    getDailyLogs(userId, { includeDeleted: true }),
-    getForecasts(userId, { includeDeleted: true }),
-    getSymbols(userId, { includeDeleted: true }),
-    getCoachPlans(userId, { includeDeleted: true }),
+    getDreams(userId, { includeDeleted: true, signal: options.signal }),
+    getDailyLogs(userId, { includeDeleted: true, signal: options.signal }),
+    getForecasts(userId, { includeDeleted: true, signal: options.signal }),
+    getSymbols(userId, { includeDeleted: true, signal: options.signal }),
+    getCoachPlans(userId, { includeDeleted: true, signal: options.signal }),
   ]);
 
   return {
@@ -637,6 +707,9 @@ export const SupabaseStorageAdapter = {
   signIn,
   signOut,
   getSession,
+  updateUserMetadata,
+  deleteAccount,
+  clearDeletedSession,
 
   saveDream,
   getDreams,

@@ -2,7 +2,7 @@
  * Input 컴포넌트
  * 텍스트 입력 필드
  */
-import { forwardRef, useState } from 'react';
+import { forwardRef, useId, useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 
 /** @type {any} */
@@ -19,13 +19,16 @@ const Input = forwardRef(function Input(/** @type {any} */ props, ref) {
     ...rest
   } = props;
   const [showPassword, setShowPassword] = useState(false);
+  const generatedId = useId();
   const isPassword = type === 'password';
   const inputType = isPassword ? (showPassword ? 'text' : 'password') : type;
+  const inputId = rest.id || generatedId;
+  const descriptionId = error || hint ? `${inputId}-description` : undefined;
 
   return (
     <div className={`space-y-1.5 ${containerClassName}`}>
       {label && (
-        <label className="block text-sm font-medium text-[var(--text-secondary)]">
+        <label htmlFor={inputId} className="block text-sm font-semibold text-[var(--text-secondary)]">
           {label}
         </label>
       )}
@@ -39,17 +42,18 @@ const Input = forwardRef(function Input(/** @type {any} */ props, ref) {
 
         <input
           ref={ref}
+          id={inputId}
           type={inputType}
+          aria-invalid={Boolean(error)}
+          aria-describedby={descriptionId}
           className={`
-            w-full bg-[var(--bg-tertiary)] border border-[var(--border-color)]
+            field-control w-full
             rounded-xl px-4 py-3 text-[var(--text-primary)]
             placeholder:text-[var(--text-muted)]
-            focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20
-            transition-all duration-150
             disabled:opacity-50 disabled:cursor-not-allowed
-            ${LeftIcon ? 'pl-10' : ''}
-            ${RightIcon || isPassword ? 'pr-10' : ''}
-            ${error ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : ''}
+            ${LeftIcon ? 'field-with-leading' : ''}
+            ${RightIcon || isPassword ? 'field-with-trailing' : ''}
+            ${error ? 'border-[var(--status-error)] focus:border-[var(--status-error)]' : ''}
             ${className}
           `}
           {...rest}
@@ -59,7 +63,10 @@ const Input = forwardRef(function Input(/** @type {any} */ props, ref) {
           <button
             type="button"
             onClick={() => setShowPassword(!showPassword)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors"
+            aria-controls={inputId}
+            aria-pressed={showPassword}
+            aria-label={`${label || '비밀번호'} ${showPassword ? '숨기기' : '보기'}`}
+            className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text-secondary)]"
           >
             {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
           </button>
@@ -73,11 +80,11 @@ const Input = forwardRef(function Input(/** @type {any} */ props, ref) {
       </div>
 
       {error && (
-        <p className="text-sm text-red-400">{error}</p>
+        <p id={descriptionId} className="text-sm text-[var(--status-error)]">{error}</p>
       )}
 
       {hint && !error && (
-        <p className="text-sm text-[var(--text-muted)]">{hint}</p>
+        <p id={descriptionId} className="text-sm text-[var(--text-muted)]">{hint}</p>
       )}
     </div>
   );
@@ -97,36 +104,41 @@ export const Textarea = forwardRef(function Textarea(/** @type {any} */ props, r
     containerClassName = '',
     ...rest
   } = props;
+  const generatedId = useId();
+  const inputId = rest.id || generatedId;
+  const descriptionId = error || hint ? `${inputId}-description` : undefined;
   return (
     <div className={`space-y-1.5 ${containerClassName}`}>
       {label && (
-        <label className="block text-sm font-medium text-[var(--text-secondary)]">
+        <label htmlFor={inputId} className="block text-sm font-semibold text-[var(--text-secondary)]">
           {label}
         </label>
       )}
 
       <textarea
         ref={ref}
+        id={inputId}
         rows={rows}
+        aria-invalid={Boolean(error)}
+        aria-describedby={descriptionId}
         className={`
-          w-full bg-[var(--bg-tertiary)] border border-[var(--border-color)]
+          field-control w-full
           rounded-xl px-4 py-3 text-[var(--text-primary)]
           placeholder:text-[var(--text-muted)]
-          focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20
-          transition-all duration-150 resize-none
+          resize-none
           disabled:opacity-50 disabled:cursor-not-allowed
-          ${error ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : ''}
+          ${error ? 'border-[var(--status-error)] focus:border-[var(--status-error)]' : ''}
           ${className}
         `}
         {...rest}
       />
 
       {error && (
-        <p className="text-sm text-red-400">{error}</p>
+        <p id={descriptionId} className="text-sm text-[var(--status-error)]">{error}</p>
       )}
 
       {hint && !error && (
-        <p className="text-sm text-[var(--text-muted)]">{hint}</p>
+        <p id={descriptionId} className="text-sm text-[var(--text-muted)]">{hint}</p>
       )}
     </div>
   );

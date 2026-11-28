@@ -1,165 +1,135 @@
-/**
- * Mixpanel Analytics Adapter (Phase 2+)
- *
- * 환경변수: VITE_MIXPANEL_TOKEN
- *
- * ⚠️ 중요: 민감 데이터 전송 금지
- * - 꿈 원문 ❌
- * - 감정 세부 내용 ❌
- * - 건강 데이터 ❌
- * - 길이/해시만 허용 ✅
- */
-
+/** Mixpanel adapter. Telemetry follows hydrated privacy settings at every boundary. */
 import logger from '../../utils/logger';
+import {
+  isSensitiveTelemetryKey,
+  isTelemetryAllowed,
+  observeTelemetryConsent,
+  sanitizeTelemetryProperties,
+} from './privacy';
 
 let mixpanel = null;
-let isInitialized = false;
+let initializing = null;
+let stopObserving = null;
+let active = false;
+let optedIn = false;
 
-/**
- * Mixpanel 초기화
- */
-async function initialize() {
-  if (isInitialized) return;
+const allowed = () => active && isTelemetryAllowed('analytics');
 
-  const token = import.meta.env.VITE_MIXPANEL_TOKEN;
-  if (!token) {
-    logger.warn('[Mixpanel] Token not configured');
-    return;
-  }
-
-  try {
-    // Dynamic import to reduce bundle size when not used
-    const mp = await import('mixpanel-browser');
-    mixpanel = mp.default;
-    mixpanel.init(token, {
-      debug: import.meta.env.DEV,
-      track_pageview: true,
-      persistence: 'localStorage',
-    });
-    isInitialized = true;
-    logger.log('[Mixpanel] Initialized');
-  } catch (error) {
-    logger.error('[Mixpanel] Init failed:', error);
+function applyConsent() {
+  if (!mixpanel) return;
+  if (allowed() && !optedIn) {
+    // Settings are the consent source. Do not emit an automatic $opt_in event.
+    mixpanel.opt_in_tracking({ track: () => {}, enable_persistence: false });
+    optedIn = true;
+  } else if (!allowed()) {
+    // delete_user=false prevents a network request while turning collection off.
+    mixpanel.opt_out_tracking({ clear_persistence: true, delete_user: false });
+    mixpanel.reset();
+    optedIn = false;
   }
 }
 
-/**
- * 사용자 식별
- */
+async function initializeSDK() {
+  if (!allowed() || !import.meta.env.VITE_MIXPANEL_TOKEN) return;
+  if (mixpanel) { applyConsent(); return; }
+  if (initializing) return initializing;
+
+  initializing = (async () => {
+    try {
+      const sdk = await import('mixpanel-browser');
+      // Consent may have changed while the SDK chunk was loading.
+      if (!allowed()) return;
+      const instance = sdk.default;
+      instance.init(import.meta.env.VITE_MIXPANEL_TOKEN, {
+        debug: false,
+        track_pageview: false,
+        autocapture: false,
+        record_sessions_percent: 0,
+        ip: false,
+        disable_persistence: true,
+        batch_requests: false,
+        opt_out_tracking_by_default: true,
+        opt_out_persistence_by_default: true,
+        save_referrer: false,
+        store_google: false,
+        stop_utm_persistence: true,
+        skip_first_touch_marketing: true,
+        track_marketing: false,
+        property_blacklist: ['$current_url', '$referrer', '$initial_referrer'],
+        hooks: {
+          before_send_events: (event) => {
+            if (!allowed()) return null;
+            // The SDK's project token is routing metadata, not an app property.
+            const { token, ...properties } = event.properties;
+            return { ...event, properties: { ...sanitizeTelemetryProperties(properties), token } };
+          },
+        },
+      });
+      mixpanel = instance;
+      applyConsent();
+    } catch {
+      logger.error('[Mixpanel] Initialization failed');
+    }
+  })().finally(() => { initializing = null; });
+  return initializing;
+}
+
+async function initialize() {
+  active = true;
+  if (!stopObserving) {
+    stopObserving = observeTelemetryConsent('analytics', () => {
+      applyConsent();
+      void initializeSDK();
+    });
+  }
+  return initializeSDK();
+}
+
+function deactivate() {
+  active = false;
+  applyConsent();
+}
+
 function identify(userId, traits = {}) {
-  if (!isInitialized || !mixpanel) return;
-
+  if (!allowed() || !mixpanel) return;
   mixpanel.identify(userId);
-
-  // 민감하지 않은 traits만 설정
-  const safeTraits = {
-    $name: traits.name,
-    $email: traits.email,
-    $created: traits.createdAt,
+  const safeTraits = Object.fromEntries(Object.entries({
     platform: traits.platform,
     app_version: traits.appVersion,
-  };
-
-  mixpanel.people.set(safeTraits);
+    created_at: traits.createdAt,
+  }).filter(([, value]) => value !== undefined));
+  if (Object.keys(safeTraits).length) mixpanel.people.set(safeTraits);
 }
 
-/**
- * 이벤트 추적 (민감 데이터 필터링)
- */
 function track(eventName, properties = {}) {
-  if (!isInitialized || !mixpanel) {
-    logger.log(`[Mixpanel Mock] ${eventName}`, properties);
-    return;
-  }
-
-  // 민감 데이터 필터링
-  const safeProperties = sanitizeProperties(properties);
-
+  if (!allowed() || !mixpanel) return;
   mixpanel.track(eventName, {
-    ...safeProperties,
+    ...sanitizeTelemetryProperties(properties),
     timestamp: new Date().toISOString(),
   });
 }
 
-/**
- * 민감 데이터 제거/변환
- */
-function sanitizeProperties(properties) {
-  const safe = {};
-
-  for (const [key, value] of Object.entries(properties)) {
-    // 민감 필드 목록
-    const sensitiveFields = [
-      'content', 'dreamContent', 'dream', 'text',
-      'emotions', 'emotionDetails', 'feelings',
-      'personalMeaning', 'interpretation', 'meaning',
-      'note', 'healthData', 'sleepData', 'hrvData',
-    ];
-
-    if (sensitiveFields.includes(key)) {
-      // 길이만 전송
-      if (typeof value === 'string') {
-        safe[`${key}_length`] = value.length;
-      } else if (Array.isArray(value)) {
-        safe[`${key}_count`] = value.length;
-      }
-    } else if (typeof value === 'object' && value !== null) {
-      // 객체는 재귀적으로 처리
-      safe[key] = sanitizeProperties(value);
-    } else {
-      // 안전한 값은 그대로 전송
-      safe[key] = value;
-    }
-  }
-
-  return safe;
-}
-
-/**
- * 페이지 뷰 추적
- */
-function trackPageView(pageName) {
-  track('Page View', { page: pageName });
-}
-
-/**
- * 사용자 속성 설정
- */
 function setUserProperty(key, value) {
-  if (!isInitialized || !mixpanel) return;
-
-  // 민감 데이터 체크
-  const sensitiveKeys = ['dreamCount', 'emotionHistory', 'healthScore'];
-  if (sensitiveKeys.includes(key)) {
-    logger.warn(`[Mixpanel] Blocked sensitive property: ${key}`);
-    return;
-  }
-
-  mixpanel.people.set({ [key]: value });
+  if (!allowed() || !mixpanel || isSensitiveTelemetryKey(key)) return;
+  mixpanel.people.set({ [key]: sanitizeTelemetryProperties(value) });
 }
 
-/**
- * 사용자 속성 증가
- */
 function incrementUserProperty(key, amount = 1) {
-  if (!isInitialized || !mixpanel) return;
+  if (!allowed() || !mixpanel || isSensitiveTelemetryKey(key) || !Number.isFinite(amount)) return;
   mixpanel.people.increment(key, amount);
 }
 
-/**
- * 세션 리셋
- */
 function reset() {
-  if (!isInitialized || !mixpanel) return;
-  mixpanel.reset();
+  if (mixpanel) mixpanel.reset();
 }
 
 export const MixpanelAnalyticsAdapter = {
   name: 'mixpanel',
   initialize,
+  deactivate,
   identify,
   track,
-  trackPageView,
+  trackPageView: (page) => track('Page View', { page }),
   setUserProperty,
   incrementUserProperty,
   reset,

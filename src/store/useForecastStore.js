@@ -1,3 +1,4 @@
+import { createDeletedRecord } from '../lib/sync/deletion';
 /**
  * 예보 데이터 상태 관리 스토어
  * 1단계: 로컬 스토리지 기반
@@ -9,10 +10,10 @@ import { getTodayString } from '../lib/utils/date';
 import { createForecast } from '../lib/ai/generateForecast';
 import { zustandStorage } from '../lib/adapters/storage';
 import analytics from '../lib/adapters/analytics';
-import { createSyncMetadata } from '../lib/sync/metadata';
+import { createSyncMetadata, createUpdatedSyncMetadata } from '../lib/sync/metadata';
 import { queueDelete, queueUpsert } from '../lib/offline/syncHelpers';
 
-const MAX_FORECASTS = 365;
+const pendingGenerations = new Map();
 const ACTION_SUCCESS_THRESHOLD = 50;
 
 function toDayNumber(dateStr) {
@@ -96,17 +97,30 @@ const useForecastStore = create(
           return existing;
         }
 
+        const key = `${userId}:${targetDate}`;
+        const request = Symbol(key);
+        pendingGenerations.set(key, request);
         set({ isGenerating: true, error: null });
 
-        const result = await createForecast({ recentDreams, recentLogs });
+        let result;
+        try {
+          result = await createForecast({ recentDreams, recentLogs });
+        } catch (error) {
+          result = { success: false, error: error?.message || '예보 생성에 실패했습니다.' };
+        }
+        if (pendingGenerations.get(key) !== request) return get().getForecastByDate(userId, targetDate) || null;
+        pendingGenerations.delete(key);
 
         if (result.success) {
           const suggestions = Array.isArray(result.data?.suggestions)
             ? result.data.suggestions.filter(Boolean)
             : [];
 
+          const tombstone = get().forecasts.find(forecast =>
+            forecast.userId === userId && forecast.date === targetDate && forecast.deletedAt
+          );
           const forecast = {
-            id: generateId(),
+            id: tombstone?.id || generateId(),
             userId,
             date: targetDate,
             prediction: result.data,
@@ -120,19 +134,19 @@ const useForecastStore = create(
               reviewedAt: null,
             }, result.data),
             createdAt: new Date().toISOString(),
-            ...createSyncMetadata(),
+            ...createUpdatedSyncMetadata(tombstone),
           };
 
           set((state) => ({
-            forecasts: [forecast, ...state.forecasts].slice(0, MAX_FORECASTS),
-            isGenerating: false,
+            forecasts: [forecast, ...state.forecasts.filter(row => row.id !== forecast.id)],
+            isGenerating: pendingGenerations.size > 0,
           }));
           queueUpsert('forecasts', forecast);
 
           return forecast;
         } else {
           set({
-            isGenerating: false,
+            isGenerating: pendingGenerations.size > 0,
             error: result.error,
           });
           return null;
@@ -151,7 +165,7 @@ const useForecastStore = create(
        */
       recordActual: (forecastId, actual) => {
         const forecast = get().forecasts.find(f => f.id === forecastId);
-        if (!forecast?.prediction) return;
+        if (!forecast?.prediction || forecast.deletedAt) return;
         if (typeof actual?.condition !== 'number') return;
 
         const normalizedActual = {
@@ -197,7 +211,7 @@ const useForecastStore = create(
 
         set((state) => ({
           forecasts: state.forecasts.map((forecast) => {
-            if (forecast.id !== forecastId) return forecast;
+            if (forecast.id !== forecastId || forecast.deletedAt) return forecast;
 
             const experiment = normalizeExperiment(forecast.experiment, forecast.prediction);
             const planned = experiment.plannedSuggestions;
@@ -239,7 +253,7 @@ const useForecastStore = create(
       reviewExperiment: (forecastId, { completedActions = [], actionFeedback = {} } = {}) => {
         set((state) => ({
           forecasts: state.forecasts.map((forecast) => {
-            if (forecast.id !== forecastId) return forecast;
+            if (forecast.id !== forecastId || forecast.deletedAt) return forecast;
 
             const experiment = normalizeExperiment(forecast.experiment, forecast.prediction);
             const selectedActions = experiment.selectedActions.length > 0
@@ -440,13 +454,13 @@ const useForecastStore = create(
        * @param {string} forecastId
        */
       deleteForecast: (forecastId) => {
-        const existing = get().forecasts.find(forecast => forecast.id === forecastId);
+        const existing = get().getForecastById(forecastId);
+        if (!existing) return;
+        const deleted = createDeletedRecord('forecasts', existing);
         set((state) => ({
-          forecasts: state.forecasts.filter(f => f.id !== forecastId),
+          forecasts: state.forecasts.map(forecast => forecast.id === forecastId ? deleted : forecast),
         }));
-        if (existing) {
-          queueDelete('forecasts', existing);
-        }
+        queueDelete('forecasts', deleted);
       },
 
       /**
@@ -459,7 +473,15 @@ const useForecastStore = create(
       /**
        * 상태 초기화 (개발용)
        */
+      cancelPendingGenerations: (userId) => {
+        for (const key of pendingGenerations.keys()) {
+          if (key.startsWith(`${userId}:`)) pendingGenerations.delete(key);
+        }
+        set({ isGenerating: pendingGenerations.size > 0 });
+      },
+
       reset: () => {
+        pendingGenerations.clear();
         set({
           forecasts: [],
           isLoading: false,

@@ -115,7 +115,7 @@ describe('useCheckInStore', () => {
     });
 
     useCheckInStore.getState().deleteCheckIn(log.id);
-    expect(useCheckInStore.getState().logs).toHaveLength(0);
+    expect(useCheckInStore.getState().getRecentLogs('user-1')).toHaveLength(0);
   });
 
   it('should calculate average condition', async () => {
@@ -189,8 +189,8 @@ describe('useCheckInStore', () => {
     expect(useCheckInStore.getState().logs).toEqual([]);
   });
 
-  describe('data cap', () => {
-    it('should cap check-ins at MAX_CHECKINS (365)', async () => {
+  describe('history retention', () => {
+    it('keeps older check-ins when adding beyond 365 records', async () => {
       // Pre-fill with 365 logs (all different dates)
       const logs = Array.from({ length: 365 }, (_, i) => ({
         id: `log-${i}`,
@@ -215,7 +215,7 @@ describe('useCheckInStore', () => {
         events: [],
       });
 
-      expect(useCheckInStore.getState().logs.length).toBeLessThanOrEqual(365);
+      expect(useCheckInStore.getState().logs).toHaveLength(366);
     });
   });
 });

@@ -43,3 +43,53 @@ describe('storage adapter selection', () => {
     });
   });
 });
+
+describe('storage failure and deletion boundaries', () => {
+  it('propagates browser quota failures instead of claiming that a write succeeded', async () => {
+    vi.resetModules();
+    globalThis.__setCapacitorPlatform('web');
+    const { default: storage } = await import('./storage');
+    const failure = new Error('quota exceeded');
+    localStorage.setItem.mockImplementationOnce(() => { throw failure; });
+    await expect(storage.set('dreams', { content: 'record' })).rejects.toBe(failure);
+  });
+
+  it('does not retry a failed native persistence write as an encoded string', async () => {
+    vi.resetModules();
+    globalThis.__setCapacitorPlatform('ios');
+    const preferences = globalThis.__capacitorPreferencesMock;
+    preferences.set.mockClear();
+    preferences.set.mockRejectedValueOnce(new Error('write failed'));
+    const { zustandStorage } = await import('./storage');
+    await expect(zustandStorage.setItem('dreams', JSON.stringify({ state: { dreams: [] }, version: 1 }))).rejects.toThrow('write failed');
+    expect(preferences.set).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for an earlier native write before erasing the persisted account', async () => {
+    vi.resetModules();
+    globalThis.__setCapacitorPlatform('ios');
+    const preferences = globalThis.__capacitorPreferencesMock;
+    let release;
+    preferences.set.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    preferences.remove.mockClear();
+    const { zustandStorage } = await import('./storage');
+    const write = zustandStorage.setItem('auth', JSON.stringify({ state: { user: { email: 'private@example.test' } } }));
+    const erase = zustandStorage.removeItem('auth');
+    expect(preferences.remove).not.toHaveBeenCalled();
+    release();
+    await Promise.all([write, erase]);
+    expect(preferences.remove).toHaveBeenCalledWith({ key: 'dreamsync_auth' });
+  });
+
+  it('clears only DreamSync preferences on native devices', async () => {
+    vi.resetModules();
+    globalThis.__setCapacitorPlatform('android');
+    const preferences = globalThis.__capacitorPreferencesMock;
+    preferences.keys.mockResolvedValueOnce({ keys: ['dreamsync_dreams', 'another_plugin_setting'] });
+    const { default: storage } = await import('./storage');
+    await storage.clear();
+    expect(preferences.remove).toHaveBeenCalledWith({ key: 'dreamsync_dreams' });
+    expect(preferences.remove).not.toHaveBeenCalledWith({ key: 'another_plugin_setting' });
+    expect(preferences.clear).not.toHaveBeenCalled();
+  });
+});

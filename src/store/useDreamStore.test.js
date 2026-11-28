@@ -122,7 +122,7 @@ describe('useDreamStore', () => {
 
     useDreamStore.getState().deleteDream(dream.id);
 
-    expect(useDreamStore.getState().dreams).toHaveLength(0);
+    expect(useDreamStore.getState().getDreamsByUser('user-1')).toHaveLength(0);
   });
 
   it('should filter dreams by user', async () => {
@@ -246,12 +246,12 @@ describe('useDreamStore', () => {
 
       useDreamStore.getState().deleteDream(dream.id);
 
-      expect(useSymbolStore.getState().symbols).toHaveLength(0);
+      expect(useSymbolStore.getState().getUserSymbols('user-1')).toHaveLength(0);
     });
   });
 
-  describe('data cap', () => {
-    it('should cap dreams at MAX_DREAMS (500)', async () => {
+  describe('history retention', () => {
+    it('keeps older dreams when adding beyond 500 records', async () => {
       // Pre-fill with 500 dreams
       const dreams = Array.from({ length: 500 }, (_, i) => ({
         id: `dream-${i}`,
@@ -269,7 +269,7 @@ describe('useDreamStore', () => {
         content: '초과 꿈', userId: 'user-1', autoAnalyze: false,
       });
 
-      expect(useDreamStore.getState().dreams).toHaveLength(500);
+      expect(useDreamStore.getState().dreams).toHaveLength(501);
       expect(useDreamStore.getState().dreams[0].content).toBe('초과 꿈');
     });
   });

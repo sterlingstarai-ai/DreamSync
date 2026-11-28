@@ -12,6 +12,7 @@ import { initSyncQueue, disposeSyncQueue } from './lib/offline/syncQueue';
 import useFeatureFlagStore from './store/useFeatureFlagStore';
 import useAuthStore from './store/useAuthStore';
 import useSyncStatusStore from './store/useSyncStatusStore';
+import useNotificationLifecycle from './hooks/useNotificationLifecycle';
 import logger from './lib/utils/logger';
 import SentryAdapter from './lib/adapters/analytics/sentry';
 import { getPlatformLabel } from './lib/platform';
@@ -53,8 +54,10 @@ function AppInitError({ error }) {
 function App() {
   const [isInitialized, setIsInitialized] = useState(false);
   const [initError, setInitError] = useState(null);
+  useNotificationLifecycle(isInitialized && !initError);
 
   useEffect(() => {
+    let disposed = false;
     let unsubscribeFlags;
     let unsubscribeAuth;
     let unsubscribeSync;
@@ -64,6 +67,10 @@ function App() {
       try {
         // Capacitor 초기화
         disposeCapacitor = await initCapacitor();
+        if (disposed) {
+          await disposeCapacitor?.();
+          return;
+        }
 
         const runtimeConfig = getRuntimeConfig();
         const validation = validateRuntimeConfig(runtimeConfig);
@@ -76,6 +83,8 @@ function App() {
           analytics: runtimeConfig.analytics,
           api: runtimeConfig.api,
         });
+        await useAuthStore.getState().restoreSession();
+        if (disposed) return;
 
         if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('dreamsync_app_open_tracked')) {
           analytics.track(analytics.events.APP_OPEN, {
@@ -109,12 +118,16 @@ function App() {
             SentryAdapter.setUser(null);
           }
         };
-        applySentryUser(useAuthStore.getState().user);
-        await syncRemoteFlags(useAuthStore.getState().user);
+        const initialAuth = useAuthStore.getState();
+        const initialUser = initialAuth.isAuthenticated ? initialAuth.user : null;
+        applySentryUser(initialUser);
+        await syncRemoteFlags(initialUser);
+        if (disposed) return;
         unsubscribeAuth = useAuthStore.subscribe((state, prevState) => {
-          if (state.user?.id !== prevState.user?.id) {
-            applySentryUser(state.user);
-            syncRemoteFlags(state.user).catch((error) => {
+          if (state.user?.id !== prevState.user?.id || state.isAuthenticated !== prevState.isAuthenticated) {
+            const activeUser = state.isAuthenticated ? state.user : null;
+            applySentryUser(activeUser);
+            syncRemoteFlags(activeUser).catch((error) => {
               logger.error('Remote flag sync error:', error);
             });
           }
@@ -133,17 +146,20 @@ function App() {
 
         // 오프라인 동기화 큐 초기화
         await initSyncQueue();
+        if (disposed) await disposeSyncQueue();
 
       } catch (error) {
+        if (disposed) return;
         setInitError(error);
         logger.error('App init error:', error);
       } finally {
-        setIsInitialized(true);
+        if (!disposed) setIsInitialized(true);
       }
     }
     init();
 
     return () => {
+      disposed = true;
       if (typeof unsubscribeFlags === 'function') {
         unsubscribeFlags();
       }

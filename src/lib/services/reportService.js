@@ -1,3 +1,4 @@
+import { getActiveUserRows } from './userData';
 /**
  * Report Service
  *
@@ -60,9 +61,9 @@ function collectWeeklyData() {
   const cutoff = getDaysAgo(7);
 
   // 최근 7일 데이터
-  const dreams = dreamStore.dreams.filter(d => d.date >= cutoff);
-  const checkIns = checkInStore.logs.filter(l => l.date >= cutoff);
-  const forecasts = forecastStore.forecasts.filter(f => f.date >= cutoff);
+  const dreams = getActiveUserRows(dreamStore.dreams).filter(d => d.date >= cutoff);
+  const checkIns = getActiveUserRows(checkInStore.logs).filter(l => l.date >= cutoff);
+  const forecasts = getActiveUserRows(forecastStore.forecasts).filter(f => f.date >= cutoff);
 
   // 트렌드 데이터 생성
   const conditionTrend = [];
@@ -342,10 +343,10 @@ export async function exportAllData() {
     exportedAt: new Date().toISOString(),
     version: '1.0',
     data: {
-      dreams: dreamStore.dreams,
-      checkIns: checkInStore.logs,
-      forecasts: forecastStore.forecasts,
-      symbols: symbolStore.symbols,
+      dreams: getActiveUserRows(dreamStore.dreams),
+      checkIns: getActiveUserRows(checkInStore.logs),
+      forecasts: getActiveUserRows(forecastStore.forecasts),
+      symbols: getActiveUserRows(symbolStore.symbols),
     },
   };
 }

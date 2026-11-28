@@ -117,7 +117,7 @@ describe('useSymbolStore', () => {
     const symbol = useSymbolStore.getState().symbols[0];
     useSymbolStore.getState().deleteSymbol(symbol.id);
 
-    expect(useSymbolStore.getState().symbols).toHaveLength(0);
+    expect(useSymbolStore.getState().getUserSymbols('user-1')).toHaveLength(0);
   });
 
   it('should get user symbols sorted by count', () => {

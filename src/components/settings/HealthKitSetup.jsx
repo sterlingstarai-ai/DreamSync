@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Heart, Check, X, AlertCircle, Loader2 } from 'lucide-react';
 import { Button } from '../common';
 
-export default function HealthKitSetup({ isConnected, onConnect, onDisconnect }) {
+export default function HealthKitSetup({ isConnected, onConnect, onDisconnect, isSupported = true, unavailableReason = null }) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -24,6 +24,7 @@ export default function HealthKitSetup({ isConnected, onConnect, onDisconnect })
 
   const handleDisconnect = async () => {
     setIsLoading(true);
+    setError(null);
 
     try {
       await onDisconnect?.();
@@ -48,7 +49,7 @@ export default function HealthKitSetup({ isConnected, onConnect, onDisconnect })
           <p className="text-sm text-text-secondary mt-1">
             {isConnected
               ? '수면 데이터를 자동으로 수집하고 있어요.'
-              : 'Apple HealthKit 또는 Google Health Connect에서 수면 데이터를 가져옵니다.'}
+              : unavailableReason || 'Apple HealthKit 또는 Google Health Connect에서 수면 데이터를 가져옵니다.'}
           </p>
         </div>
 
@@ -72,7 +73,7 @@ export default function HealthKitSetup({ isConnected, onConnect, onDisconnect })
       <div className="mb-4 p-3 bg-bg-tertiary rounded-lg">
         <p className="text-xs text-text-muted mb-2">수집하는 데이터:</p>
         <div className="flex flex-wrap gap-2">
-          {['수면 시간', 'REM 수면', '딥 수면', '심박수', 'HRV'].map((item) => (
+          {['수면 시간', 'REM 수면', '딥 수면', 'HRV'].map((item) => (
             <span
               key={item}
               className="px-2 py-1 bg-bg-secondary rounded text-xs text-text-secondary"
@@ -89,7 +90,7 @@ export default function HealthKitSetup({ isConnected, onConnect, onDisconnect })
           onClick={handleDisconnect}
           variant="secondary"
           fullWidth
-          disabled={isLoading}
+          disabled={isLoading || !isSupported}
         >
           {isLoading ? (
             <Loader2 size={16} className="animate-spin" />
@@ -101,19 +102,19 @@ export default function HealthKitSetup({ isConnected, onConnect, onDisconnect })
         <Button
           onClick={handleConnect}
           fullWidth
-          disabled={isLoading}
+          disabled={isLoading || !isSupported}
         >
           {isLoading ? (
             <Loader2 size={16} className="animate-spin" />
           ) : (
-            '건강 앱 연결하기'
+            isSupported ? '건강 앱 연결하기' : '현재 빌드에서 연동 준비 중'
           )}
         </Button>
       )}
 
       {/* 안내 문구 */}
       <p className="text-xs text-text-muted text-center mt-3">
-        데이터는 기기에만 저장되며 외부로 전송되지 않습니다.
+        연결 해제 후에도 이미 가져온 수면 기록은 유지됩니다. 건강 앱의 접근 권한은 기기 설정에서 관리할 수 있습니다.
       </p>
     </div>
   );

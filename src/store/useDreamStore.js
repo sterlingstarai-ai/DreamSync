@@ -1,3 +1,4 @@
+import { createDeletedRecord } from '../lib/sync/deletion';
 /**
  * 꿈 데이터 상태 관리 스토어
  * 1단계: 로컬 스토리지 기반
@@ -11,10 +12,10 @@ import { zustandStorage } from '../lib/adapters/storage';
 import logger from '../lib/utils/logger';
 import useSymbolStore from './useSymbolStore';
 import analytics from '../lib/adapters/analytics';
-import { createSyncMetadata } from '../lib/sync/metadata';
+import { createSyncMetadata, createUpdatedSyncMetadata } from '../lib/sync/metadata';
 import { queueDelete, queueUpsert } from '../lib/offline/syncHelpers';
 
-const MAX_DREAMS = 500;
+const pendingAnalyses = new Map();
 
 const useDreamStore = create(
   persist(
@@ -43,22 +44,27 @@ const useDreamStore = create(
         // Q3 dedup guard: (user_id, dream_date) 자연키 — 같은 날짜에 이미 꿈이 있으면
         // 새 레코드를 생성하지 않고 기존 레코드를 upsert한다.
         // 이는 DB의 dreams_user_date_unique + LWW 트리거 동작을 앱 계층에서 미러링한다.
-        // 소프트삭제(tombstone, deletedAt 존재)된 레코드는 중복 대상에서 제외한다.
+        // 삭제 후 다시 기록해도 DB natural key의 기존 ID를 재사용한다.
         const existingDream = get().dreams.find(
-          (d) => d.userId === userId && d.date === today && !d.deletedAt
+          (d) => d.userId === userId && d.date === today
         );
 
         if (existingDream) {
-          const now = new Date().toISOString();
+          if (existingDream.content !== content) {
+            pendingAnalyses.delete(existingDream.id);
+            useSymbolStore.getState().removeDreamReferences(userId, existingDream.id);
+          }
           const updatedDream = {
             ...existingDream,
             content,
+            analysis: existingDream.content === content ? existingDream.analysis : null,
             voiceUrl: voiceUrl !== undefined ? (voiceUrl || existingDream.voiceUrl) : existingDream.voiceUrl,
-            ...createSyncMetadata({ updatedAt: now }),
+            ...createUpdatedSyncMetadata(existingDream),
           };
           set((state) => ({
             dreams: state.dreams.map((d) => (d.id === existingDream.id ? updatedDream : d)),
             isLoading: false,
+            isAnalyzing: pendingAnalyses.size > 0,
           }));
           queueUpsert('dreams', updatedDream);
           analytics.track(analytics.events.DREAM_CREATE_COMPLETE, {
@@ -84,7 +90,7 @@ const useDreamStore = create(
         };
 
         set((state) => ({
-          dreams: [dream, ...state.dreams].slice(0, MAX_DREAMS),
+          dreams: [dream, ...state.dreams],
           isLoading: false,
         }));
         queueUpsert('dreams', dream);
@@ -108,17 +114,30 @@ const useDreamStore = create(
        * @param {string} dreamId
        */
       analyzeDream: async (dreamId) => {
-        const { dreams } = get();
-        const dream = dreams.find(d => d.id === dreamId);
+        const dream = get().getDreamById(dreamId);
 
         if (!dream) {
           logger.error('Dream not found:', dreamId);
           return;
         }
 
+        const request = Symbol(dreamId);
+        pendingAnalyses.set(dreamId, request);
         set({ isAnalyzing: true });
 
-        const result = await analyzeDream(dream.content);
+        let result;
+        try {
+          result = await analyzeDream(dream.content);
+        } catch (error) {
+          result = { success: false, error: error?.message || '꿈 분석에 실패했습니다.' };
+        }
+        if (pendingAnalyses.get(dreamId) !== request) return;
+        pendingAnalyses.delete(dreamId);
+        const currentDream = get().getDreamById(dreamId);
+        if (!currentDream || currentDream.content !== dream.content || currentDream.userId !== dream.userId) {
+          set({ isAnalyzing: pendingAnalyses.size > 0 });
+          return;
+        }
 
         if (result.success) {
           const analysis = result.data;
@@ -129,7 +148,7 @@ const useDreamStore = create(
                 ? { ...d, analysis, ...createSyncMetadata() }
                 : d
             ),
-            isAnalyzing: false,
+            isAnalyzing: pendingAnalyses.size > 0,
           }));
           const updatedDream = get().getDreamById(dreamId);
           if (updatedDream) {
@@ -137,7 +156,7 @@ const useDreamStore = create(
           }
 
           // 분석 성공 시 심볼 사전 자동 동기화
-          if (dream.userId && Array.isArray(analysis?.symbols) && analysis.symbols.length > 0) {
+          if (dream.userId && Array.isArray(analysis?.symbols)) {
             useSymbolStore.getState().syncSymbolsFromAnalysis(
               dream.userId,
               dreamId,
@@ -151,7 +170,7 @@ const useDreamStore = create(
           });
         } else {
           set({
-            isAnalyzing: false,
+            isAnalyzing: pendingAnalyses.size > 0,
             error: result.error,
           });
         }
@@ -163,12 +182,17 @@ const useDreamStore = create(
        * @param {string} content
        */
       updateDreamContent: (dreamId, content) => {
+        const existing = get().getDreamById(dreamId);
+        if (!existing || existing.content === content) return;
+        pendingAnalyses.delete(dreamId);
+        useSymbolStore.getState().removeDreamReferences(existing.userId, dreamId);
         set((state) => ({
           dreams: state.dreams.map(d =>
             d.id === dreamId
-              ? { ...d, content, ...createSyncMetadata() }
+              ? { ...d, content, analysis: null, ...createSyncMetadata() }
               : d
           ),
+          isAnalyzing: pendingAnalyses.size > 0,
         }));
         const updatedDream = get().getDreamById(dreamId);
         if (updatedDream) {
@@ -181,41 +205,16 @@ const useDreamStore = create(
        * @param {string} dreamId
        */
       deleteDream: (dreamId) => {
-        const dream = get().dreams.find(d => d.id === dreamId);
-
+        const dream = get().getDreamById(dreamId);
+        if (!dream) return;
+        pendingAnalyses.delete(dreamId);
+        const deleted = createDeletedRecord('dreams', dream);
         set((state) => ({
-          dreams: state.dreams.filter(d => d.id !== dreamId),
+          dreams: state.dreams.map(d => d.id === dreamId ? deleted : d),
+          isAnalyzing: pendingAnalyses.size > 0,
         }));
-
-        // 심볼 사전에서 해당 dreamId 제거
-        if (dream?.analysis?.symbols) {
-          const symbolStore = useSymbolStore.getState();
-          const { symbols } = symbolStore;
-
-          for (const sym of dream.analysis.symbols) {
-            const stored = symbols.find(
-              s => s.userId === dream.userId && s.name === sym.name
-            );
-            if (!stored) continue;
-
-            const updatedDreamIds = stored.dreamIds.filter(id => id !== dreamId);
-            if (updatedDreamIds.length === 0) {
-              symbolStore.deleteSymbol(stored.id);
-            } else {
-              useSymbolStore.setState((state) => ({
-                symbols: state.symbols.map(s =>
-                  s.id === stored.id
-                    ? { ...s, dreamIds: updatedDreamIds, count: updatedDreamIds.length }
-                    : s
-                ),
-              }));
-            }
-          }
-        }
-
-        if (dream) {
-          queueDelete('dreams', dream);
-        }
+        useSymbolStore.getState().removeDreamReferences(dream.userId, dreamId);
+        queueDelete('dreams', deleted);
       },
 
       /**
@@ -244,12 +243,13 @@ const useDreamStore = create(
        */
       getRecentDreams: (userId, days = 7) => {
         const cutoffDate = new Date();
-        cutoffDate.setDate(cutoffDate.getDate() - days);
+        cutoffDate.setDate(cutoffDate.getDate() - (days - 1));
+        cutoffDate.setHours(0, 0, 0, 0);
 
         return get().dreams.filter(d =>
           d.userId === userId &&
           !d.deletedAt &&
-          new Date(d.createdAt) >= cutoffDate
+          new Date(`${d.date || toDateString(new Date(d.createdAt))}T00:00:00`) >= cutoffDate
         );
       },
 
@@ -263,7 +263,7 @@ const useDreamStore = create(
         return get().dreams.filter(d =>
           d.userId === userId &&
           !d.deletedAt &&
-          toDateString(new Date(d.createdAt)) === today
+          (d.date || toDateString(new Date(d.createdAt))) === today
         );
       },
 
@@ -277,7 +277,7 @@ const useDreamStore = create(
         return get().dreams.filter(d =>
           d.userId === userId &&
           !d.deletedAt &&
-          toDateString(new Date(d.createdAt)) === date
+          (d.date || toDateString(new Date(d.createdAt))) === date
         );
       },
 
@@ -323,7 +323,15 @@ const useDreamStore = create(
       /**
        * 상태 초기화 (개발용)
        */
+      cancelPendingAnalyses: (userId) => {
+        for (const dream of get().dreams) {
+          if (dream.userId === userId) pendingAnalyses.delete(dream.id);
+        }
+        set({ isAnalyzing: pendingAnalyses.size > 0 });
+      },
+
       reset: () => {
+        pendingAnalyses.clear();
         set({
           dreams: [],
           isLoading: false,

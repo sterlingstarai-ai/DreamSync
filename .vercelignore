@@ -1,0 +1,11 @@
+# Package the published web application.
+/*
+!/.nvmrc
+!/index.html
+!/package.json
+!/package-lock.json
+!/public/
+!/src/
+!/tsconfig.json
+!/vercel.json
+!/vite.config.js

@@ -5,10 +5,10 @@
 import { forwardRef, useCallback } from 'react';
 
 const variants = {
-  default: 'bg-[var(--bg-secondary)] border border-[var(--border-color)]',
-  elevated: 'bg-[var(--bg-elevated)] shadow-lg shadow-black/20',
-  glass: 'glass border border-[var(--border-color)]',
-  gradient: 'bg-gradient-to-br from-violet-600/10 to-blue-600/10 border border-violet-500/20',
+  default: 'material-card',
+  elevated: 'material-card-elevated',
+  glass: 'material-glass',
+  gradient: 'dawn-window',
 };
 
 /** @type {any} */
@@ -56,8 +56,7 @@ const Card = forwardRef(function Card(/** @type {any} */ props, ref) {
         ${variants[variant]}
         ${paddings[padding]}
         ${roundedSizes[rounded]}
-        ${hover ? 'transition-all duration-150 hover:border-[var(--border-color-hover)] hover:scale-[1.01] cursor-pointer' : ''}
-        ${onClick ? 'cursor-pointer' : ''}
+        ${(hover || onClick) ? 'interactive-surface cursor-pointer' : ''}
         ${className}
       `}
       onClick={onClick}

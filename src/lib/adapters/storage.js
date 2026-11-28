@@ -22,8 +22,8 @@ import { Capacitor } from '@capacitor/core';
 
 /**
  * Capacitor Preferences Adapter (네이티브 환경)
- * iOS: UserDefaults (암호화됨)
- * Android: SharedPreferences (암호화 가능)
+ * iOS: UserDefaults / Android: SharedPreferences
+ * Preferences 자체는 암호화를 제공하지 않는다.
  */
 const PreferencesAdapter = {
   async set(key, value) {
@@ -48,7 +48,9 @@ const PreferencesAdapter = {
   },
 
   async clear() {
-    await Preferences.clear();
+    const { keys } = await Preferences.keys();
+    await Promise.all(keys.filter(key => key.startsWith('dreamsync_'))
+      .map(key => Preferences.remove({ key })));
   },
 
   async keys() {
@@ -67,6 +69,7 @@ const LocalStorageAdapter = {
       localStorage.setItem(`dreamsync_${key}`, JSON.stringify(value));
     } catch (e) {
       logger.error('LocalStorage set error:', e);
+      throw e;
     }
   },
 
@@ -110,9 +113,27 @@ function getStorageAdapter() {
 /**
  * Storage 서비스 (싱글톤)
  */
-const storage = getStorageAdapter();
+const adapter = getStorageAdapter();
+const storage = {
+  ...adapter,
+  set: (key, value) => orderedWrite(key, () => adapter.set(key, value)),
+  remove: (key) => orderedWrite(key, () => adapter.remove(key)),
+};
 
 export default storage;
+
+// Native writes are asynchronous. A later erase must wait for earlier snapshots,
+// otherwise a delayed Preferences.set can recreate a deleted account profile.
+const pendingWrites = new Map();
+function orderedWrite(name, operation) {
+  const previous = pendingWrites.get(name);
+  const result = previous ? previous.catch(() => {}).then(operation) : operation();
+  pendingWrites.set(name, result);
+  void result.catch(() => {}).finally(() => {
+    if (pendingWrites.get(name) === result) pendingWrites.delete(name);
+  });
+  return result;
+}
 
 /**
  * Zustand persist용 custom storage
@@ -123,12 +144,13 @@ export const zustandStorage = {
     return value ? JSON.stringify(value) : null;
   },
   setItem: async (name, value) => {
+    let parsed;
     try {
-      const parsed = JSON.parse(value);
-      await storage.set(name, parsed);
+      parsed = JSON.parse(value);
     } catch {
-      await storage.set(name, value);
+      parsed = value;
     }
+    await storage.set(name, parsed);
   },
   removeItem: async (name) => {
     await storage.remove(name);

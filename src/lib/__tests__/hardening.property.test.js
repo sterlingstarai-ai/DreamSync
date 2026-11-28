@@ -348,6 +348,7 @@ describe('Property: Zod schema parsing never crashes', () => {
 // ─── useSleepStore 소스 우선순위 프로퍼티 ─────────────────────
 
 describe('Property: useSleepStore source priority', () => {
+  const userId = 'sleep-test-user';
   beforeEach(() => {
     useSleepStore.getState().reset();
   });
@@ -373,11 +374,11 @@ describe('Property: useSleepStore source priority', () => {
           const date = '2026-06-15';
 
           // Set manual first
-          useSleepStore.getState().setSleepSummary(makeSummary(date, 'manual', manualMins));
+          useSleepStore.getState().setSleepSummary(makeSummary(date, 'manual', manualMins), userId);
           // Try to overwrite with auto
-          useSleepStore.getState().setSleepSummary(makeSummary(date, 'healthkit', autoMins));
+          useSleepStore.getState().setSleepSummary(makeSummary(date, 'healthkit', autoMins), userId);
 
-          const stored = useSleepStore.getState().getSummaryByDate(date);
+          const stored = useSleepStore.getState().getSummaryByDate(date, userId);
           expect(stored.source).toBe('manual');
           expect(stored.totalSleepMinutes).toBe(manualMins);
         }
@@ -396,11 +397,11 @@ describe('Property: useSleepStore source priority', () => {
           const date = '2026-07-20';
 
           // Set auto first
-          useSleepStore.getState().setSleepSummary(makeSummary(date, 'healthkit', autoMins));
+          useSleepStore.getState().setSleepSummary(makeSummary(date, 'healthkit', autoMins), userId);
           // Overwrite with manual
-          useSleepStore.getState().setSleepSummary(makeSummary(date, 'manual', manualMins));
+          useSleepStore.getState().setSleepSummary(makeSummary(date, 'manual', manualMins), userId);
 
-          const stored = useSleepStore.getState().getSummaryByDate(date);
+          const stored = useSleepStore.getState().getSummaryByDate(date, userId);
           expect(stored.source).toBe('manual');
           expect(stored.totalSleepMinutes).toBe(manualMins);
         }
@@ -409,14 +410,15 @@ describe('Property: useSleepStore source priority', () => {
     );
   });
 
-  it('store never exceeds 90 entries', () => {
+  it('store preserves all entries beyond the former 90-entry limit', () => {
     useSleepStore.getState().reset();
     for (let i = 0; i < 100; i++) {
       const m = String(Math.floor(i / 28) + 1).padStart(2, '0');
       const d = String((i % 28) + 1).padStart(2, '0');
-      useSleepStore.getState().setSleepSummary(makeSummary(`2026-${m}-${d}`, 'manual', 420));
+      useSleepStore.getState().setSleepSummary(makeSummary(`2026-${m}-${d}`, 'manual', 420), userId);
     }
-    expect(useSleepStore.getState().summaries.length).toBeLessThanOrEqual(90);
+    expect(useSleepStore.getState().summaries).toHaveLength(100);
+    expect(useSleepStore.getState().getSummaryByDate('2026-01-01', userId)).toBeDefined();
   });
 });
 

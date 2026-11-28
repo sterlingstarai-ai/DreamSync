@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import storage from '../storage';
 
+vi.mock('../analytics/sentry', () => ({ default: { setTag: vi.fn(), captureException: vi.fn() } }));
+
 vi.mock('../../ai/mock', () => ({
   generateMockDreamAnalysis: vi.fn().mockResolvedValue({
     symbols: [{ name: '물', meaning: '감정의 흐름을 상징합니다.', frequency: 1 }],

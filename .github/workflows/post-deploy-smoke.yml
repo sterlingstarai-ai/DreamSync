@@ -11,18 +11,25 @@ on:
 
 jobs:
   smoke:
-    if: github.event_name == 'workflow_dispatch' || github.event.deployment_status.state == 'success'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'production')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
     permissions:
       contents: read
     env:
-      PLAYWRIGHT_BASE_URL: ${{ github.event.inputs.base_url || github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
+      PLAYWRIGHT_BASE_URL: ${{ inputs.base_url || 'https://dreamsync-app.vercel.app' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Resolve smoke target
@@ -34,5 +41,5 @@ jobs:
           echo "Smoke target: $PLAYWRIGHT_BASE_URL"
 
       - run: npm ci
-      - run: npx playwright install --with-deps
-      - run: npm run test:e2e:release
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: npm run test:e2e:smoke -- --browser ${{ matrix.browser }}

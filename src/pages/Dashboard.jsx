@@ -29,6 +29,7 @@ import { buildCoachPlan, getCoachPlanCompletion } from '../lib/services/coachPla
 import { buildGoalRecoveryPlan } from '../lib/services/goalRecoveryService';
 import { selectPrimaryInsight } from '../lib/services/dashboardInsight';
 import analytics from '../lib/adapters/analytics';
+import StreakCelebration from '../components/dashboard/StreakCelebration';
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -244,14 +245,20 @@ export default function Dashboard() {
 
   return (
     <>
-      <PageContainer className="pb-24">
+      <PageContainer className="pb-32">
         {/* Header */}
-        <header className="pt-4 pb-6">
-          <p className="text-[var(--text-muted)] text-sm">{greeting}</p>
-          <h1 className="text-2xl font-bold text-[var(--text-primary)] mt-1">
+        <header className="flex items-end justify-between gap-4 pt-8 pb-8 md:pt-12 md:pb-10">
+          <div>
+            <p className="page-header-eyebrow">{greeting}</p>
+            <h1 className="page-title mt-1">
             {userName}님
-          </h1>
+            </h1>
+          </div>
+          <p className="hidden text-sm text-[var(--text-muted)] sm:block">
+            {new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' })}
+          </p>
         </header>
+        {checkedInToday && <StreakCelebration key={`${user?.id}:${streak}`} userId={user?.id} days={streak} date={getTodayString()} />}
 
         {/* Error Banner */}
         {activeError && (
@@ -295,7 +302,7 @@ export default function Dashboard() {
         </section>
 
         {/* Card 2: 퀵 액션 (단일 행) */}
-        <section className="grid grid-cols-2 gap-3 mb-6">
+        <section className="grid grid-cols-2 gap-3 mb-8 md:gap-4">
           <QuickActionCard
             icon={Moon}
             label="꿈 기록하기"
@@ -368,7 +375,7 @@ export default function Dashboard() {
                     <button
                       onClick={() => navigate('/search')}
                       aria-label="통합 검색 보기"
-                      className="flex items-center gap-1 text-sm text-blue-400 hover:text-blue-300 transition-colors"
+                      className="flex min-h-11 items-center gap-1 rounded-lg px-1 text-sm font-semibold text-[var(--action-primary)] hover:text-[var(--action-hover)]"
                     >
                       통합 검색
                       <Search className="w-4 h-4" aria-hidden="true" />
@@ -376,7 +383,7 @@ export default function Dashboard() {
                     <button
                       onClick={() => navigate('/symbols')}
                       aria-label="심볼 사전 보기"
-                      className="flex items-center gap-1 text-sm text-violet-400 hover:text-violet-300 transition-colors"
+                      className="flex min-h-11 items-center gap-1 rounded-lg px-1 text-sm font-semibold text-[var(--action-primary)] hover:text-[var(--action-hover)]"
                     >
                       심볼 사전
                       <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -455,14 +462,14 @@ function ForecastCard({
         <div className="space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs uppercase tracking-[0.24em] text-violet-200/70">Morning Brief</p>
+              <p className="insight-eyebrow">오늘의 브리프</p>
               <h3 className="font-semibold text-[var(--text-primary)] mt-1">
                 {recoveryMode
                   ? recoveryMode.title
                   : error ? 'AI 브리프가 잠시 쉬고 있어요'
                     : hasMinimumData ? '오늘의 예보 준비 중' : '첫 예보를 기다리고 있어요'}
               </h3>
-              <p className="text-sm text-[var(--text-secondary)] mt-2">
+              <p className="insight-muted text-sm mt-2">
                 {recoveryMode
                   ? recoveryMode.description
                   : error
@@ -476,9 +483,9 @@ function ForecastCard({
           </div>
 
           {dreamSummary && (
-            <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-3">
-              <p className="text-xs text-violet-200/70 mb-1">최근 꿈 한 줄</p>
-              <p className="text-sm text-[var(--text-primary)]">{dreamSummary}</p>
+            <div className="insight-note rounded-xl px-3 py-3">
+              <p className="insight-muted text-xs mb-1">최근 꿈 한 줄</p>
+              <p className="text-sm">{dreamSummary}</p>
             </div>
           )}
 
@@ -521,7 +528,7 @@ function ForecastCard({
     <Card variant="gradient" padding="lg" data-testid="morning-brief">
       <div className="flex items-start justify-between mb-4">
         <div>
-          <p className="text-xs uppercase tracking-[0.24em] text-violet-200/70 mb-2">Morning Brief</p>
+          <p className="insight-eyebrow mb-2">오늘의 브리프</p>
           <div className="flex items-center gap-2">
             <span
               className="text-2xl font-bold"
@@ -529,7 +536,7 @@ function ForecastCard({
             >
               {getConditionLabel(prediction.condition)}
             </span>
-            <span className="text-sm text-[var(--text-muted)]">
+            <span className="insight-muted text-sm">
               신뢰도 {confidence || prediction.confidence}%
             </span>
           </div>
@@ -543,14 +550,14 @@ function ForecastCard({
       </div>
 
       <div className="space-y-3 mb-4">
-        <p className="text-[var(--text-secondary)] text-sm">
+        <p className="insight-muted text-sm">
           {prediction.summary}
         </p>
 
         {dreamSummary && (
-          <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-3">
-            <p className="text-xs text-violet-200/70 mb-1">어젯밤 꿈에서 건진 힌트</p>
-            <p className="text-sm text-[var(--text-primary)]">{dreamSummary}</p>
+          <div className="insight-note rounded-xl px-3 py-3">
+            <p className="insight-muted text-xs mb-1">어젯밤 꿈에서 건진 힌트</p>
+            <p className="text-sm">{dreamSummary}</p>
           </div>
         )}
 
@@ -573,8 +580,8 @@ function ForecastCard({
       {prediction.suggestions.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <p className="text-xs text-[var(--text-muted)]">오늘 해볼 행동 1-2개</p>
-            <p className="text-xs text-violet-300">
+            <p className="insight-muted text-xs">오늘 해볼 행동 1-2개</p>
+            <p className="text-xs text-white">
               {selectedActions.length}/{prediction.suggestions.length} 선택
             </p>
           </div>
@@ -584,15 +591,18 @@ function ForecastCard({
               return (
                 <button
                   key={i}
+                  type="button"
                   onClick={() => onToggleSuggestion?.(suggestion)}
+                  aria-pressed={selected}
                   data-testid="forecast-suggestion"
-                  className={`w-full text-left text-xs px-2.5 py-2 rounded-lg border transition-colors ${
+                  className={`flex min-h-11 w-full items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                     selected
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                      : 'bg-violet-500/10 text-violet-300 border-violet-500/20 hover:bg-violet-500/20'
+                      ? 'bg-white/15 text-white border-white/25'
+                      : 'bg-white/5 text-[var(--ink-on-night-muted)] border-white/10 hover:bg-white/10'
                   }`}
                 >
-                  {selected ? '✓ ' : ''}{suggestion}
+                  {selected && <CheckCircle2 className="h-4 w-4 flex-shrink-0" aria-hidden="true" />}
+                  <span>{suggestion}</span>
                 </button>
               );
             })}
@@ -781,9 +791,9 @@ function ForecastReviewCard({ forecast, log, onReview }) {
               setSelectedOutcome(outcome);
               setSelectedReasons([outcome === 'hit' ? HIT_REASONS[0] : MISS_REASONS[0]]);
             }}
-            className={`text-xs px-2 py-1 rounded-full ${
+            className={`min-h-11 rounded-full px-3 text-xs ${
               selectedOutcome === outcome
-                ? 'bg-violet-500/20 text-violet-300'
+                ? 'bg-blue-50 text-[var(--action-contrast)]'
                 : 'bg-[var(--bg-tertiary)] text-[var(--text-muted)]'
             }`}
           >
@@ -797,9 +807,9 @@ function ForecastReviewCard({ forecast, log, onReview }) {
           <button
             key={reason}
             onClick={() => toggleReason(reason)}
-            className={`text-xs px-2 py-1 rounded-full border ${
+            className={`min-h-11 rounded-full border px-3 text-xs ${
               selectedReasons.includes(reason)
-                ? 'border-violet-500/50 bg-violet-500/15 text-violet-300'
+                ? 'border-[var(--action-primary)] bg-blue-50 text-[var(--action-contrast)]'
                 : 'border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-muted)]'
             }`}
           >
@@ -815,7 +825,7 @@ function NextStepGuideCard({ checkedInToday, hasDreamToday, onMoveDream, onMoveC
   const nextAction = !hasDreamToday
     ? {
       title: '오늘 꿈을 먼저 기록해보세요',
-      description: '첫 기록이 쌓이면 예보 정확도가 더 빨리 올라갑니다.',
+      description: '기록이 쌓일수록 예보가 정확해져요.',
       cta: '꿈 기록하기',
       onClick: onMoveDream,
     }
@@ -834,18 +844,18 @@ function NextStepGuideCard({ checkedInToday, hasDreamToday, onMoveDream, onMoveC
       };
 
   return (
-    <Card variant="gradient" padding="lg">
+    <Card variant="default" padding="lg" className="quick-action-primary">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-sm text-violet-200/80">다음 단계 가이드</p>
-          <h3 className="text-lg font-semibold text-white mt-1">{nextAction.title}</h3>
-          <p className="text-sm text-violet-100/80 mt-2">{nextAction.description}</p>
+          <p className="text-sm font-semibold text-[var(--action-primary)]">다음 단계 가이드</p>
+          <h3 className="text-lg font-semibold mt-1">{nextAction.title}</h3>
+          <p className="text-sm text-[var(--text-secondary)] mt-2">{nextAction.description}</p>
         </div>
-        <Target className="w-5 h-5 text-violet-100/70 flex-shrink-0 mt-1" />
+        <Target className="w-5 h-5 text-[var(--action-primary)] flex-shrink-0 mt-1" />
       </div>
       <Button
         className="mt-4"
-        variant="secondary"
+        variant="primary"
         onClick={nextAction.onClick}
       >
         {nextAction.cta}
@@ -859,15 +869,15 @@ function MiniActivitySummary({ dreamCount, streak, checkedInToday }) {
     <Card padding="lg">
       <h3 className="font-semibold text-[var(--text-primary)] mb-3">최근 활동 요약</h3>
       <div className="grid grid-cols-3 gap-3 text-center">
-        <div className="rounded-xl bg-[var(--bg-tertiary)] py-3">
+        <div className="rounded-xl bg-[var(--surface-subtle)] py-3">
           <p className="text-xs text-[var(--text-muted)]">전체 꿈</p>
           <p className="text-lg font-semibold text-[var(--text-primary)] mt-1">{dreamCount}</p>
         </div>
-        <div className="rounded-xl bg-[var(--bg-tertiary)] py-3">
+        <div className="rounded-xl bg-[var(--surface-subtle)] py-3">
           <p className="text-xs text-[var(--text-muted)]">연속</p>
           <p className="text-lg font-semibold text-[var(--text-primary)] mt-1">{streak}일</p>
         </div>
-        <div className="rounded-xl bg-[var(--bg-tertiary)] py-3">
+        <div className="rounded-xl bg-[var(--surface-subtle)] py-3">
           <p className="text-xs text-[var(--text-muted)]">오늘 체크인</p>
           <p className="text-lg font-semibold text-[var(--text-primary)] mt-1">{checkedInToday ? '완료' : '대기'}</p>
         </div>
@@ -882,35 +892,36 @@ function MiniActivitySummary({ dreamCount, streak, checkedInToday }) {
 function QuickActionCard({ icon: ActionIcon, label, sublabel, onClick, highlight = false, completed = false }) {
   return (
     <Card
-      variant={highlight ? 'gradient' : 'default'}
+      variant="default"
       padding="md"
       hover
       onClick={onClick}
+      className={highlight ? 'quick-action-primary' : ''}
     >
       <div className="flex flex-col items-center text-center">
         <div
           className={`
-            w-12 h-12 rounded-full flex items-center justify-center mb-2
+            w-12 h-12 rounded-[1rem] flex items-center justify-center mb-3
             ${completed
-              ? 'bg-emerald-500/20'
+              ? 'bg-emerald-50'
               : highlight
-                ? 'bg-violet-500/20'
-                : 'bg-[var(--bg-tertiary)]'
+                ? 'bg-blue-50'
+                : 'bg-[var(--surface-subtle)]'
             }
           `}
         >
           <ActionIcon
             className={`w-6 h-6 ${
               completed
-                ? 'text-emerald-400'
+                ? 'text-[var(--status-success)]'
                 : highlight
-                  ? 'text-violet-400'
-                  : 'text-[var(--text-muted)]'
+                  ? 'text-[var(--action-primary)]'
+                  : 'text-[var(--action-primary)]'
             }`}
           />
         </div>
-        <span className="font-medium text-[var(--text-primary)]">{label}</span>
-        <span className="text-xs text-[var(--text-muted)] mt-0.5">{sublabel}</span>
+        <span className="font-semibold text-[var(--text-primary)]">{label}</span>
+        <span className="mt-1 text-xs text-[var(--text-muted)]">{sublabel}</span>
       </div>
     </Card>
   );
@@ -929,8 +940,8 @@ function RecentDreamCard({ dream }) {
       onClick={() => navigate(`/dream?id=${dream.id}`)}
     >
       <div className="flex items-start gap-3">
-        <div className="w-10 h-10 rounded-xl bg-violet-500/10 flex items-center justify-center flex-shrink-0">
-          <Moon className="w-5 h-5 text-violet-400" />
+        <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0">
+          <Moon className="w-5 h-5 text-[var(--action-primary)]" />
         </div>
         <div className="flex-1 min-w-0">
           <p className="text-sm text-[var(--text-primary)] line-clamp-2">

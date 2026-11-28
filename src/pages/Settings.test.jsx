@@ -3,8 +3,14 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import Settings from './Settings';
+
+vi.mock('../lib/services/accountDataService', () => ({ deleteAllUserData: vi.fn().mockResolvedValue({ deletedCount: 0 }) }));
+vi.mock('../hooks/useHealthKit', () => ({ default: () => ({ isSupported: false, isConnected: false }) }));
+vi.mock('../store/useSleepStore', () => ({ default: { getState: () => ({ summaries: [] }) } }));
+vi.mock('../store/useGoalStore', () => ({ default: { getState: () => ({ goalsByUser: {} }) } }));
+vi.mock('../store/useCoachPlanStore', () => ({ default: { getState: () => ({ plansByUser: {} }) } }));
 
 const mockState = vi.hoisted(() => ({
   notifications: {
@@ -28,12 +34,14 @@ const mockState = vi.hoisted(() => ({
   scheduleTestNotification: vi.fn().mockResolvedValue(true),
   toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
+  deleteAccount: vi.fn(),
 }));
 
 vi.mock('../hooks/useAuth', () => ({
   default: () => ({
     user: { id: 'user-1', name: '테스터', email: 'test@example.com' },
     signOut: vi.fn(),
+    deleteAccount: mockState.deleteAccount,
     isLoading: false,
   }),
 }));
@@ -58,6 +66,7 @@ vi.mock('../store/useSettingsStore', () => {
     getAllSettings: mockState.getAllSettings,
     resetSettings: mockState.resetSettings,
   });
+  store.persist = { hasHydrated: () => true };
   return { default: store };
 });
 
@@ -115,8 +124,8 @@ vi.mock('../components/common/BottomNav', () => ({
 
 function renderSettings() {
   return render(
-    <MemoryRouter>
-      <Settings />
+    <MemoryRouter initialEntries={['/settings']}>
+      <Routes><Route path="/settings" element={<Settings />} /><Route path="/login" element={<p>로그인 화면</p>} /><Route path="/support" element={<p>고객지원 화면</p>} /></Routes>
     </MemoryRouter>,
   );
 }
@@ -130,6 +139,41 @@ describe('Settings', () => {
     mockState.applyNotificationSettings.mockResolvedValue(undefined);
     mockState.toastSuccess.mockReset();
     mockState.toastWarning.mockReset();
+    mockState.deleteAccount.mockReset().mockResolvedValue({ success: true });
+  });
+
+  it('keeps record-only deletion separate and requires explicit account confirmation', async () => {
+    renderSettings();
+    expect(screen.getByRole('button', { name: '모든 데이터 삭제' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '계정 삭제' }));
+    expect(screen.getByRole('button', { name: '계정 영구 삭제' })).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText('계정 삭제'), { target: { value: '삭제' } });
+    expect(screen.getByRole('button', { name: '계정 영구 삭제' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    expect(mockState.deleteAccount).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '계정 삭제' }));
+    fireEvent.change(screen.getByPlaceholderText('계정 삭제'), { target: { value: '계정 삭제' } });
+    fireEvent.click(screen.getByRole('button', { name: '계정 영구 삭제' }));
+    await screen.findByText('로그인 화면');
+    expect(mockState.deleteAccount).toHaveBeenCalledTimes(1);
+    expect(mockState.toastSuccess).toHaveBeenCalledWith('계정과 기기의 기록이 삭제되었습니다');
+  });
+
+  it('keeps a failed server deletion visible without claiming success or leaving settings', async () => {
+    mockState.deleteAccount.mockResolvedValue({ success: false, error: '서버 계정 삭제를 확인하지 못했습니다.' });
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: '계정 삭제' }));
+    fireEvent.change(screen.getByPlaceholderText('계정 삭제'), { target: { value: '계정 삭제' } });
+    fireEvent.click(screen.getByRole('button', { name: '계정 영구 삭제' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('서버 계정 삭제를 확인하지 못했습니다.');
+    expect(screen.queryByText('로그인 화면')).not.toBeInTheDocument();
+    expect(mockState.toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('opens the public support route', async () => {
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: '고객지원' }));
+    await screen.findByText('고객지원 화면');
   });
 
   it('renders detailed notification controls when enabled', () => {

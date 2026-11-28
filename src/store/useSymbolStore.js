@@ -1,3 +1,4 @@
+import { createDeletedRecord } from '../lib/sync/deletion';
 /**
  * 개인 심볼 사전 상태 관리 스토어
  * 1단계: 로컬 스토리지 기반
@@ -7,7 +8,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { generateId } from '../lib/utils/id';
 import { getTodayString } from '../lib/utils/date';
 import { zustandStorage } from '../lib/adapters/storage';
-import { createSyncMetadata } from '../lib/sync/metadata';
+import { createSyncMetadata, createUpdatedSyncMetadata } from '../lib/sync/metadata';
 import { queueDelete, queueUpsert } from '../lib/offline/syncHelpers';
 
 const useSymbolStore = create(
@@ -57,8 +58,9 @@ const useSymbolStore = create(
           }
         } else {
           // 새 심볼 추가
+          const tombstone = get().symbols.find(symbol => symbol.userId === userId && symbol.name === name && symbol.deletedAt);
           const symbol = {
-            id: generateId(),
+            id: tombstone?.id || generateId(),
             userId,
             name,
             meaning,
@@ -67,11 +69,11 @@ const useSymbolStore = create(
             firstSeen: today,
             lastSeen: today,
             createdAt: new Date().toISOString(),
-            ...createSyncMetadata(),
+            ...createUpdatedSyncMetadata(tombstone),
           };
 
           set((state) => ({
-            symbols: [...state.symbols, symbol],
+            symbols: [...state.symbols.filter(row => row.id !== symbol.id), symbol],
           }));
           queueUpsert('personal_symbols', symbol);
         }
@@ -85,7 +87,7 @@ const useSymbolStore = create(
       updateSymbolMeaning: (symbolId, meaning) => {
         set((state) => ({
           symbols: state.symbols.map(s =>
-            s.id === symbolId
+            s.id === symbolId && !s.deletedAt
               ? { ...s, meaning, ...createSyncMetadata() }
               : s
           ),
@@ -101,13 +103,13 @@ const useSymbolStore = create(
        * @param {string} symbolId
        */
       deleteSymbol: (symbolId) => {
-        const existing = get().symbols.find(symbol => symbol.id === symbolId);
+        const existing = get().getSymbolById(symbolId);
+        if (!existing) return;
+        const deleted = createDeletedRecord('personal_symbols', existing);
         set((state) => ({
-          symbols: state.symbols.filter(s => s.id !== symbolId),
+          symbols: state.symbols.map(symbol => symbol.id === symbolId ? deleted : symbol),
         }));
-        if (existing) {
-          queueDelete('personal_symbols', existing);
-        }
+        queueDelete('personal_symbols', deleted);
       },
 
       /**
@@ -188,7 +190,8 @@ const useSymbolStore = create(
        * @param {Array} symbols - 분석된 심볼 배열
        */
       syncSymbolsFromAnalysis: (userId, dreamId, symbols) => {
-        const { addOrUpdateSymbol } = get();
+        const { addOrUpdateSymbol, removeDreamReferences } = get();
+        removeDreamReferences(userId, dreamId, symbols.map(symbol => symbol.name));
 
         for (const symbol of symbols) {
           addOrUpdateSymbol({
@@ -197,6 +200,26 @@ const useSymbolStore = create(
             meaning: symbol.personalMeaning || symbol.meaning,
             dreamId,
           });
+        }
+      },
+
+      /** Remove a dream link and sync the surviving symbol counts. */
+      removeDreamReferences: (userId, dreamId, keepNames = []) => {
+        const symbols = get().symbols.filter(symbol =>
+          symbol.userId === userId && !symbol.deletedAt &&
+          symbol.dreamIds.includes(dreamId) && !keepNames.includes(symbol.name)
+        );
+        for (const symbol of symbols) {
+          const dreamIds = symbol.dreamIds.filter(id => id !== dreamId);
+          if (dreamIds.length === 0) {
+            get().deleteSymbol(symbol.id);
+          } else {
+            const updated = { ...symbol, dreamIds, count: dreamIds.length, ...createSyncMetadata() };
+            set(state => ({
+              symbols: state.symbols.map(row => row.id === symbol.id ? updated : row),
+            }));
+            queueUpsert('personal_symbols', updated);
+          }
         }
       },
 

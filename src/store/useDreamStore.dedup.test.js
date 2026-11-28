@@ -4,7 +4,7 @@
  * 정책: (user_id, dream_date) 자연키 upsert
  *   - 같은 날짜에 이미 꿈이 있으면 새 레코드를 생성하지 않고 기존을 업데이트한다.
  *   - 기존 id가 canonical PK로 유지된다 (DB LWW 트리거 동작 미러링).
- *   - 소프트삭제(deletedAt) 레코드는 중복 대상에서 제외한다.
+ *   - 삭제된 날짜를 다시 기록하면 기존 ID를 복원한다.
  *
  * 주의: addDream에 명시적 date 파라미터를 사용하여 시스템 시간 목킹 없이 테스트한다.
  */
@@ -113,7 +113,7 @@ describe('useDreamStore — date dedup guard (Q3)', () => {
     expect(useDreamStore.getState().dreams).toHaveLength(2);
   });
 
-  it('deletedAt이 있는 tombstone은 중복 대상에서 제외 — 새 레코드 생성', async () => {
+  it('deletedAt이 있는 날짜를 다시 기록하면 canonical ID로 복원', async () => {
     // 원격 sync로 들어온 tombstone 시뮬레이션
     const tombstoneId = 'dream-tombstone';
     useDreamStore.setState((state) => ({
@@ -143,7 +143,8 @@ describe('useDreamStore — date dedup guard (Q3)', () => {
 
     const liveDreams = useDreamStore.getState().dreams.filter((d) => !d.deletedAt);
     expect(liveDreams).toHaveLength(1);
-    expect(newDream.id).not.toBe(tombstoneId);
+    expect(newDream.id).toBe(tombstoneId);
+    expect(useDreamStore.getState().dreams).toHaveLength(1);
     expect(liveDreams[0].content).toBe('새 꿈 (tombstone 무시)');
   });
 

@@ -8,14 +8,6 @@ declare module 'mixpanel-browser' {
   export default mixpanel;
 }
 
-declare module '@sentry/react' {
-  export function init(options: any): void;
-  export function captureException(error: any): void;
-  export function captureMessage(message: string): void;
-  export function setUser(user: any): void;
-  export function addBreadcrumb(breadcrumb: any): void;
-}
-
 declare module '@supabase/supabase-js' {
   export function createClient(url: string, key: string, options?: any): any;
 }

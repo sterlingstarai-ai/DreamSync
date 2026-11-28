@@ -2,6 +2,7 @@
  * 설정 페이지
  */
 import { useCallback, useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   User, Bell, Moon, Shield, Info, LogOut, ChevronRight,
   Smartphone, Heart, Database, Code, ToggleLeft, ToggleRight,
@@ -21,7 +22,14 @@ import useDreamStore from '../store/useDreamStore';
 import useCheckInStore from '../store/useCheckInStore';
 import useSymbolStore from '../store/useSymbolStore';
 import useForecastStore from '../store/useForecastStore';
-import storage from '../lib/adapters/storage';
+import useSleepStore from '../store/useSleepStore';
+import useGoalStore from '../store/useGoalStore';
+import useCoachPlanStore from '../store/useCoachPlanStore';
+import { deleteAllUserData } from '../lib/services/accountDataService';
+import { buildAccountExport } from '../lib/utils/accountExport';
+import { getRuntimeConfig } from '../lib/runtimeConfig';
+import useHealthKit from '../hooks/useHealthKit';
+import HealthKitSetup from '../components/settings/HealthKitSetup';
 import analytics from '../lib/adapters/analytics';
 import {
   getDeadLetterCount,
@@ -30,8 +38,9 @@ import {
 import DeadLetterPanel from '../components/sync/DeadLetterPanel';
 
 export default function Settings() {
+  const navigate = useNavigate();
   const toast = useToast();
-  const { user, signOut, isLoading } = useAuth();
+  const { user, signOut, deleteAccount, isLoading } = useAuth();
   const { notifications, privacy } = useSettingsStore(useShallow(state => ({
     notifications: state.notifications,
     privacy: state.privacy,
@@ -39,8 +48,8 @@ export default function Settings() {
   const updateNotifications = useSettingsStore(state => state.updateNotifications);
   const updatePrivacy = useSettingsStore(state => state.updatePrivacy);
   const getAllSettings = useSettingsStore(state => state.getAllSettings);
-  const resetSettings = useSettingsStore(state => state.resetSettings);
   const { isEnabled, toggleFlag, getAvailableFlags, isNative, isIOS, isAndroid } = useFeatureFlags();
+  const health = useHealthKit();
   const {
     hasPermission,
     requestPermission,
@@ -52,6 +61,11 @@ export default function Settings() {
   const [showDevMode, setShowDevMode] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteText, setDeleteText] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [showAccountDelete, setShowAccountDelete] = useState(false);
+  const [accountDeleteText, setAccountDeleteText] = useState('');
+  const [accountDeleteError, setAccountDeleteError] = useState('');
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [deadLetterCount, setDeadLetterCount] = useState(() => getDeadLetterCount());
   const [showDeadLetterPanel, setShowDeadLetterPanel] = useState(false);
 
@@ -76,17 +90,18 @@ export default function Settings() {
   };
 
   const handleExportData = () => {
-    // Exclude soft-deleted tombstones so an export never resurfaces deleted content.
-    const notDeleted = (record) => !record?.deletedAt;
-    const data = {
-      exportedAt: new Date().toISOString(),
-      version: '1.0',
-      dreams: useDreamStore.getState().dreams.filter(notDeleted),
-      checkIns: useCheckInStore.getState().logs.filter(notDeleted),
-      symbols: useSymbolStore.getState().symbols.filter(notDeleted),
-      forecasts: useForecastStore.getState().forecasts.filter(notDeleted),
+    if (!user?.id) return;
+    const data = buildAccountExport({
+      userId: user.id,
+      dreams: useDreamStore.getState().dreams,
+      checkIns: useCheckInStore.getState().logs,
+      symbols: useSymbolStore.getState().symbols,
+      forecasts: useForecastStore.getState().forecasts,
+      sleep: useSleepStore.getState().summaries,
+      coachPlans: useCoachPlanStore.getState().plansByUser,
+      goals: useGoalStore.getState().goalsByUser,
       settings: getAllSettings(),
-    };
+    });
 
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -101,17 +116,36 @@ export default function Settings() {
   };
 
   const handleDeleteAllData = async () => {
-    if (deleteText !== '삭제') return;
-    useDreamStore.getState().reset();
-    useCheckInStore.getState().reset();
-    useSymbolStore.getState().reset();
-    useForecastStore.getState().reset();
-    resetSettings();
-    // 스토리지 어댑터 레벨도 완전 삭제 (Capacitor Preferences 잔류 방지)
-    await storage.clear();
-    setShowDeleteConfirm(false);
-    setDeleteText('');
-    toast.success('모든 데이터가 삭제되었습니다');
+    if (deleteText !== '삭제' || isDeleting) return;
+    setIsDeleting(true);
+    try {
+      await deleteAllUserData(user?.id);
+      setShowDeleteConfirm(false);
+      setDeleteText('');
+      toast.success(getRuntimeConfig().api === 'supabase'
+        ? '기기 기록을 삭제하고 서버 삭제를 예약했습니다'
+        : '모든 데이터가 삭제되었습니다');
+    } catch {
+      toast.error('삭제를 완료하지 못했습니다. 다시 시도해주세요.');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (accountDeleteText !== '계정 삭제' || isDeletingAccount) return;
+    setIsDeletingAccount(true);
+    setAccountDeleteError('');
+    try {
+      const result = await deleteAccount();
+      if (!result.success) throw new Error(result.error || '계정 삭제를 완료하지 못했습니다.');
+      toast.success('계정과 기기의 기록이 삭제되었습니다');
+      navigate('/login', { replace: true });
+    } catch (error) {
+      setAccountDeleteError(error?.message || '계정 삭제를 완료하지 못했습니다. 다시 시도해주세요.');
+    } finally {
+      setIsDeletingAccount(false);
+    }
   };
 
   const applyNotificationChanges = useCallback(async (partial, shouldSync = notifications.enabled) => {
@@ -121,9 +155,12 @@ export default function Settings() {
       trackSettingChange(`notifications.${key}`, value);
     }
     if (shouldSync) {
-      await applyNotificationSettings(next);
+      const applied = await applyNotificationSettings(next);
+      if (isNative && applied === false) {
+        toast.warning('설정은 저장했지만 기기 알림을 적용하지 못했습니다');
+      }
     }
-  }, [notifications, updateNotifications, applyNotificationSettings, trackSettingChange]);
+  }, [notifications, updateNotifications, applyNotificationSettings, trackSettingChange, isNative, toast]);
 
   const handlePrivacyChange = useCallback((key, value) => {
     updatePrivacy({ [key]: value });
@@ -137,7 +174,9 @@ export default function Settings() {
   }, [isEnabled, toggleFlag, trackSettingChange]);
 
   const handleNotificationToggle = async (enabled) => {
-    if (enabled && !hasPermission) {
+    // 로컬 알림은 네이티브 전용이다. 웹에서는 requestPermission() 이 항상 false 를 돌려주므로
+    // 권한 게이트를 그대로 두면 한 번 끈 알림을 영영 다시 켤 수 없다(웹 PWA 사용자 전원 해당).
+    if (enabled && isNative && !hasPermission) {
       const granted = await requestPermission();
       if (!granted) {
         toast.warning('알림 권한이 필요합니다');
@@ -177,7 +216,7 @@ export default function Settings() {
         <section className="mb-6">
           <Card padding="lg">
             <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-full bg-gradient-to-br from-violet-600 to-blue-500 flex items-center justify-center">
+              <div className="w-16 h-16 rounded-full bg-[var(--action-primary)] flex items-center justify-center">
                 <User className="w-8 h-8 text-white" />
               </div>
               <div className="flex-1">
@@ -303,6 +342,14 @@ export default function Settings() {
             </SettingSection>
           )}
 
+          {isNative && isEnabled('healthkit') && <HealthKitSetup
+            isConnected={health.isConnected}
+            isSupported={health.isSupported}
+            unavailableReason={health.unavailableReason}
+            onConnect={health.connect}
+            onDisconnect={health.disconnect}
+          />}
+
           {/* 데이터 관리 */}
           <SettingSection title="데이터 관리">
             {deadLetterCount > 0 && (
@@ -324,20 +371,27 @@ export default function Settings() {
               label="모든 데이터 삭제"
               onClick={() => setShowDeleteConfirm(true)}
             />
+            <SettingItem
+              icon={Trash2}
+              label="계정 삭제"
+              onClick={() => { setShowAccountDelete(true); setAccountDeleteText(''); setAccountDeleteError(''); }}
+            />
           </SettingSection>
 
           {/* 정보 */}
           <SettingSection title="정보">
+            <SettingItem icon={Shield} label="개인정보 안내" onClick={() => navigate('/privacy')} />
+            <SettingItem icon={Info} label="고객지원" onClick={() => navigate('/support')} />
             <SettingItem
               icon={Info}
               label="버전"
-              value="0.0.1"
+              value="1.0"
             />
-            <SettingItem
+            {import.meta.env.DEV && <SettingItem
               icon={Code}
               label="개발자 모드"
               onClick={() => setShowDevMode(true)}
-            />
+            />}
           </SettingSection>
 
           {/* 로그아웃 */}
@@ -374,8 +428,8 @@ export default function Settings() {
         </Modal>
 
         {/* 개발자 모드 모달 */}
-        <Modal
-          isOpen={showDevMode}
+        {import.meta.env.DEV && <Modal
+          isOpen={import.meta.env.DEV && showDevMode}
           onClose={() => setShowDevMode(false)}
           title="개발자 모드"
           size="md"
@@ -400,7 +454,7 @@ export default function Settings() {
                   </div>
                   <button
                     onClick={() => handleFeatureFlagToggle(key)}
-                    className="text-violet-400"
+                    className="text-[var(--action-primary)]"
                   >
                     {isEnabled(key) ? (
                       <ToggleRight className="w-8 h-8" />
@@ -421,7 +475,7 @@ export default function Settings() {
               </p>
             </div>
           </div>
-        </Modal>
+        </Modal>}
         {/* 동기화 복구 패널 */}
         <DeadLetterPanel
           isOpen={showDeadLetterPanel}
@@ -431,17 +485,18 @@ export default function Settings() {
         {/* 데이터 삭제 확인 모달 */}
         <Modal
           isOpen={showDeleteConfirm}
-          onClose={() => { setShowDeleteConfirm(false); setDeleteText(''); }}
+          onClose={() => { if (!isDeleting) { setShowDeleteConfirm(false); setDeleteText(''); } }}
           title="모든 데이터 삭제"
           size="sm"
           footer={
             <>
-              <Button variant="ghost" onClick={() => { setShowDeleteConfirm(false); setDeleteText(''); }}>
+              <Button variant="ghost" disabled={isDeleting} onClick={() => { setShowDeleteConfirm(false); setDeleteText(''); }}>
                 취소
               </Button>
               <Button
                 variant="danger"
                 disabled={deleteText !== '삭제'}
+                loading={isDeleting}
                 onClick={handleDeleteAllData}
               >
                 삭제
@@ -451,11 +506,16 @@ export default function Settings() {
         >
           <div className="space-y-3">
             <p className="text-[var(--text-secondary)]">
-              모든 꿈 기록, 체크인, 심볼, 예보 데이터가 영구 삭제됩니다.
+              현재 계정의 꿈, 체크인, 심볼, 예보, 수면 기록, 목표와 코치 플랜 내용을 삭제합니다.
               이 작업은 되돌릴 수 없습니다.
             </p>
+            <p className="text-sm text-[var(--text-secondary)]">
+              계정과 로그인 상태, 알림·개인정보 설정은 유지됩니다.
+              동기화에 필요한 식별 정보와 삭제 시각은 남을 수 있습니다.
+              서버 삭제는 온라인에서 동기화되며, 실패한 항목은 동기화 복구에서 확인할 수 있습니다.
+            </p>
             <p className="text-sm text-[var(--text-muted)]">
-              확인하려면 아래에 <strong className="text-red-400">삭제</strong>를 입력하세요.
+              확인하려면 아래에 <strong className="text-[var(--status-error)]">삭제</strong>를 입력하세요.
             </p>
             <input
               type="text"
@@ -464,6 +524,25 @@ export default function Settings() {
               placeholder="삭제"
               className="w-full px-3 py-2 rounded-lg bg-[var(--bg-tertiary)] text-[var(--text-primary)] border border-[var(--border-color)] focus:outline-none focus:border-red-500"
             />
+          </div>
+        </Modal>
+        <Modal
+          isOpen={showAccountDelete}
+          onClose={() => { if (!isDeletingAccount) setShowAccountDelete(false); }}
+          title="계정 삭제"
+          size="sm"
+          footer={<>
+            <Button variant="ghost" disabled={isDeletingAccount} onClick={() => setShowAccountDelete(false)}>취소</Button>
+            <Button variant="danger" disabled={accountDeleteText !== '계정 삭제' || isDeletingAccount} loading={isDeletingAccount} onClick={handleDeleteAccount}>계정 영구 삭제</Button>
+          </>}
+        >
+          <div className="space-y-3">
+            <p className="text-[var(--text-secondary)]">현재 계정의 프로필과 로그인 정보, 꿈·체크인·수면 등 모든 기록, 목표와 설정을 삭제합니다. 삭제 후 로그인 화면으로 이동하며 되돌릴 수 없습니다.</p>
+            <p className="text-sm text-[var(--text-secondary)]">보관할 기록은 먼저 데이터 내보내기로 저장해주세요. 기기에 연결된 알림과 분석 식별 정보도 초기화됩니다.</p>
+            {user?.authProvider === 'supabase' && <p className="text-sm text-[var(--text-secondary)]">서버 계정 삭제에는 인터넷 연결이 필요합니다. 서버 삭제가 확인되어야 기기 정리를 완료합니다.</p>}
+            <label className="block text-sm text-[var(--text-muted)]" htmlFor="account-delete-confirm">확인하려면 <strong className="text-[var(--status-error)]">계정 삭제</strong>를 입력하세요.</label>
+            <input id="account-delete-confirm" type="text" value={accountDeleteText} disabled={isDeletingAccount} onChange={event => setAccountDeleteText(event.target.value)} placeholder="계정 삭제" className="w-full px-3 py-2 rounded-lg bg-[var(--bg-tertiary)] text-[var(--text-primary)] border border-[var(--border-color)] focus:outline-none focus:border-red-500" />
+            {accountDeleteError && <p role="alert" className="text-sm text-[var(--status-error)]">{accountDeleteError}</p>}
           </div>
         </Modal>
       </PageContainer>
@@ -533,7 +612,7 @@ function SettingToggle({ icon: ToggleIcon, label, description, enabled, onChange
         aria-checked={enabled}
         aria-label={label}
         onClick={() => onChange(!enabled)}
-        className="text-violet-400"
+        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl text-[var(--action-primary)] transition-colors hover:bg-blue-50"
       >
         {enabled ? (
           <ToggleRight className="w-8 h-8" />
@@ -547,15 +626,15 @@ function SettingToggle({ icon: ToggleIcon, label, description, enabled, onChange
 
 function SettingTimeInput({ icon: TimeIcon, label, value, onChange }) {
   return (
-    <div className="flex items-center gap-3 px-4 py-3">
-      <TimeIcon className="w-5 h-5 text-[var(--text-muted)]" />
-      <span className="flex-1 text-[var(--text-primary)]">{label}</span>
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-3">
+      <TimeIcon className="row-span-2 h-5 w-5 shrink-0 text-[var(--text-muted)]" />
+      <span className="min-w-0 whitespace-nowrap text-[var(--text-primary)]">{label}</span>
       <input
         aria-label={label}
         type="time"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-tertiary)] text-[var(--text-primary)] border border-[var(--border-color)] text-sm"
+        className="col-start-2 w-full max-w-40 min-w-0 rounded-lg border border-[var(--border-color)] bg-[var(--bg-tertiary)] px-2.5 py-1.5 text-sm text-[var(--text-primary)]"
       />
     </div>
   );

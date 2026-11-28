@@ -61,7 +61,7 @@ export default function SymbolDictionary() {
           rightAction={(
             <button
               onClick={() => navigate('/search')}
-              className="text-xs px-2.5 py-1.5 rounded-lg bg-blue-500/10 text-blue-300 hover:bg-blue-500/20 transition-colors"
+              className="min-h-11 rounded-xl bg-blue-50 px-3 text-sm font-medium text-[var(--action-contrast)] transition-colors hover:bg-blue-100"
             >
               통합 검색
             </button>
@@ -105,10 +105,10 @@ export default function SymbolDictionary() {
                     <button
                       key={symbol.id}
                       onClick={() => handleSelectSymbol(symbol)}
-                      className="px-4 py-2 rounded-xl bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
+                      className="rounded-xl bg-blue-50 px-4 py-2 text-[var(--action-contrast)] transition-colors hover:bg-blue-100"
                     >
                       {symbol.name}
-                      <span className="text-xs ml-1.5 text-violet-400/60">
+                      <span className="ml-1.5 text-xs text-[var(--action-contrast)]">
                         {symbol.count}
                       </span>
                     </button>
@@ -185,9 +185,11 @@ export default function SymbolDictionary() {
                   </p>
                   <button
                     onClick={() => setIsEditing(!isEditing)}
-                    className="p-1 rounded hover:bg-[var(--bg-tertiary)]"
+                    aria-label={isEditing ? '의미 편집 취소' : '개인화된 의미 편집'}
+                    aria-pressed={isEditing}
+                    className="flex min-h-11 min-w-11 items-center justify-center rounded-lg hover:bg-[var(--bg-tertiary)]"
                   >
-                    <Edit2 className="w-4 h-4 text-[var(--text-muted)]" />
+                    <Edit2 className="w-4 h-4 text-[var(--text-muted)]" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -256,8 +258,8 @@ function SymbolListItem({ symbol, onClick }) {
   return (
     <Card padding="md" hover onClick={onClick}>
       <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-violet-500/10 flex items-center justify-center flex-shrink-0">
-          <Moon className="w-5 h-5 text-violet-400" />
+        <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0">
+          <Moon className="w-5 h-5 text-[var(--action-primary)]" />
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">

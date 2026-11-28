@@ -289,7 +289,7 @@ export default function CheckIn() {
             aria-label={`체크인 진행률 ${Math.round(progress)}%`}
           >
             <div
-              className="h-full bg-gradient-to-r from-violet-600 to-blue-500 transition-all duration-300"
+              className="h-full bg-[var(--action-primary)] transition-all duration-300"
               style={{ width: `${progress}%` }}
             />
           </div>
@@ -407,7 +407,7 @@ function ExperimentReviewCard({ actions, review, onUpdate }) {
                 <button
                   type="button"
                   onClick={() => onUpdate(action, { completed: false, feedback: null })}
-                  className={`text-xs px-2.5 py-1.5 rounded-full border ${
+                  className={`min-h-11 rounded-full border px-3 text-xs ${
                     !state.completed
                       ? 'border-[var(--border-color-hover)] bg-[var(--bg-tertiary)] text-[var(--text-primary)]'
                       : 'border-[var(--border-color)] text-[var(--text-muted)]'
@@ -418,9 +418,9 @@ function ExperimentReviewCard({ actions, review, onUpdate }) {
                 <button
                   type="button"
                   onClick={() => onUpdate(action, { completed: true, feedback: 'neutral' })}
-                  className={`text-xs px-2.5 py-1.5 rounded-full border ${
+                  className={`min-h-11 rounded-full border px-3 text-xs ${
                     state.completed && state.feedback === 'neutral'
-                      ? 'border-blue-500/40 bg-blue-500/15 text-blue-300'
+                      ? 'border-[var(--action-primary)] bg-blue-50 text-[var(--action-contrast)]'
                       : 'border-[var(--border-color)] text-[var(--text-muted)]'
                   }`}
                 >
@@ -429,9 +429,9 @@ function ExperimentReviewCard({ actions, review, onUpdate }) {
                 <button
                   type="button"
                   onClick={() => onUpdate(action, { completed: true, feedback: 'helpful' })}
-                  className={`text-xs px-2.5 py-1.5 rounded-full border ${
+                  className={`min-h-11 rounded-full border px-3 text-xs ${
                     state.completed && state.feedback === 'helpful'
-                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      ? 'border-emerald-600/40 bg-emerald-50 text-[var(--status-success-contrast)]'
                       : 'border-[var(--border-color)] text-[var(--text-muted)]'
                   }`}
                 >
@@ -442,7 +442,7 @@ function ExperimentReviewCard({ actions, review, onUpdate }) {
                   onClick={() => onUpdate(action, { completed: true, feedback: 'not_helpful' })}
                   className={`text-xs px-2.5 py-1.5 rounded-full border ${
                     state.completed && state.feedback === 'not_helpful'
-                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                      ? 'border-amber-600/40 bg-amber-50 text-[var(--status-warning)]'
                       : 'border-[var(--border-color)] text-[var(--text-muted)]'
                   }`}
                 >
@@ -478,7 +478,7 @@ function ConditionStep({ value, onChange }) {
         전반적인 몸과 마음 상태를 선택해주세요
       </p>
 
-      <div className="flex justify-center gap-4 mb-8" role="radiogroup" aria-label="컨디션 선택">
+      <div className="mb-8 flex flex-wrap justify-center gap-2 sm:gap-4" role="radiogroup" aria-label="컨디션 선택">
         {conditions.map((c) => (
           <button
             key={c.value}
@@ -487,15 +487,15 @@ function ConditionStep({ value, onChange }) {
             aria-checked={value === c.value}
             aria-label={`컨디션 ${c.label}`}
             className={`
-              flex flex-col items-center gap-2 p-4 rounded-2xl transition-all
+              flex flex-col items-center gap-2 rounded-2xl p-3 transition-all sm:p-4
               ${value === c.value
-                ? 'bg-violet-500/20 scale-110'
+                ? 'bg-blue-50 scale-110'
                 : 'bg-[var(--bg-secondary)] hover:bg-[var(--bg-tertiary)]'
               }
             `}
           >
             <span className="text-4xl" aria-hidden="true">{c.emoji}</span>
-            <span className={`text-xs ${value === c.value ? 'text-violet-400' : 'text-[var(--text-muted)]'}`}>
+            <span className={`text-xs ${value === c.value ? 'text-[var(--action-primary)]' : 'text-[var(--text-muted)]'}`}>
               {c.label}
             </span>
           </button>
@@ -567,12 +567,14 @@ function EmotionStep({ selected, onChange }) {
  * 스트레스 레벨 단계
  */
 function StressStep({ value, onChange }) {
+  // 이 색은 (a) 스와치 배경 + 흰 숫자, (b) 아래 라벨 텍스트 두 곳에 쓰인다.
+  // 500 계열은 두 용도 모두 AA 미달이라 700 계열로 낮췄다.
   const levels = [
-    { value: 1, label: '거의 없음', color: '#10b981' },
-    { value: 2, label: '약간', color: '#3b82f6' },
-    { value: 3, label: '보통', color: '#f59e0b' },
-    { value: 4, label: '많음', color: '#f97316' },
-    { value: 5, label: '심함', color: '#ef4444' },
+    { value: 1, label: '거의 없음', color: '#047857' },
+    { value: 2, label: '약간', color: '#1d4ed8' },
+    { value: 3, label: '보통', color: '#b45309' },
+    { value: 4, label: '많음', color: '#c2410c' },
+    { value: 5, label: '심함', color: '#b91c1c' },
   ];
 
   return (
@@ -700,7 +702,7 @@ function SleepStep({ data, onChange }) {
                 className={`
                   w-11 h-11 rounded-xl transition-all flex items-center justify-center text-lg
                   ${data.quality === q
-                    ? 'bg-violet-500/30 scale-110 shadow-lg'
+                    ? 'bg-blue-50 scale-110 shadow-lg'
                     : 'bg-[var(--bg-secondary)] opacity-50'
                   }
                 `}
@@ -762,7 +764,7 @@ function EventsStep({ selected, onChange }) {
                     className={`
                       px-3 py-1.5 rounded-full text-sm transition-all
                       ${isSelected
-                        ? 'bg-violet-500/20 text-violet-300'
+                        ? 'bg-blue-50 text-[var(--action-contrast)]'
                         : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]'
                       }
                     `}

@@ -5,11 +5,12 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import Signup from './Signup';
+const mockSignUp = vi.hoisted(() => vi.fn().mockResolvedValue({ success: true }));
 
 // Mock useAuth hook
 vi.mock('../../hooks/useAuth', () => ({
   default: () => ({
-    signUp: vi.fn().mockResolvedValue({ success: true }),
+    signUp: mockSignUp,
     isLoading: false,
   }),
 }));
@@ -23,6 +24,17 @@ function renderSignup() {
 }
 
 describe('Signup', () => {
+  it('shows the email confirmation step without claiming the user is signed in', async () => {
+    mockSignUp.mockResolvedValueOnce({ success: true, requiresEmailConfirmation: true, email: 'pending@example.com' });
+    renderSignup();
+    fireEvent.change(screen.getByPlaceholderText('이메일'), { target: { value: 'pending@example.com' } });
+    fireEvent.change(screen.getByPlaceholderText('비밀번호 (6자 이상)'), { target: { value: 'password123' } });
+    fireEvent.change(screen.getByPlaceholderText('비밀번호 확인'), { target: { value: 'password123' } });
+    fireEvent.click(screen.getByText('가입하기'));
+    expect(await screen.findByText('이메일을 확인해주세요')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('비밀번호 (6자 이상)')).toHaveValue('');
+    expect(screen.getByRole('link', { name: '로그인하기' })).toHaveAttribute('href', '/login');
+  });
   it('should render signup form', () => {
     renderSignup();
     expect(screen.getByText('회원가입')).toBeInTheDocument();

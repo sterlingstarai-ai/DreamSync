@@ -1,3 +1,5 @@
+import { queueUpsert } from '../offline/syncHelpers';
+import { getActiveUserRows } from './userData';
 /**
  * Symbol Service
  *
@@ -10,7 +12,7 @@ import useDreamStore from '../../store/useDreamStore';
 function resolveSymbol(userId, idOrName) {
   const store = useSymbolStore.getState();
   return store.symbols.find(
-    s => s.userId === userId && (s.id === idOrName || s.name === idOrName),
+    s => s.userId === userId && !s.deletedAt && (s.id === idOrName || s.name === idOrName),
   );
 }
 
@@ -98,6 +100,7 @@ export function updateSymbolNotes(userId, idOrName, notes) {
         : s,
     ),
   }));
+  queueUpsert('personal_symbols', useSymbolStore.getState().getSymbolById(symbol.id));
 }
 
 /**
@@ -186,7 +189,7 @@ export function exportSymbols(userId) {
   return {
     exportedAt: new Date().toISOString(),
     version: '1.1',
-    symbols: userId ? all.filter(s => s.userId === userId) : all,
+    symbols: getActiveUserRows(all, userId),
   };
 }
 

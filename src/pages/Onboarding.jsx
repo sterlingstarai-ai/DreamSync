@@ -18,7 +18,7 @@ const STEPS = [
     icon: Moon,
     title: '"꿈이 알려주는 내일의 나"',
     description: '매일 30초, 내 무의식과 대화해보세요',
-    color: '#7c3aed',
+    color: '#0071e3',
   },
   {
     id: 'mini-checkin',
@@ -164,7 +164,7 @@ export default function Onboarding() {
               key={i}
               className={`
                 h-1 rounded-full transition-all duration-300
-                ${i === currentStep ? 'w-8 bg-violet-500' : 'w-2 bg-[var(--bg-tertiary)]'}
+                ${i === currentStep ? 'w-8 bg-[var(--action-primary)]' : 'w-2 bg-[var(--bg-tertiary)]'}
               `}
             />
           ))}
@@ -175,7 +175,7 @@ export default function Onboarding() {
       <div className="flex justify-end px-6 pt-4">
         <button
           onClick={handleSkip}
-          className="text-[var(--text-muted)] text-sm hover:text-[var(--text-secondary)]"
+          className="-mr-2 flex min-h-11 items-center rounded-lg px-2 text-sm text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
         >
           건너뛰기
         </button>
@@ -220,7 +220,7 @@ export default function Onboarding() {
               />
               <div className="mt-4 flex items-center justify-between text-sm">
                 <span className="text-[var(--text-muted)]">결과</span>
-                <span className="font-semibold text-violet-300">
+                <span className="font-semibold text-[var(--action-primary)]">
                   {miniCondition}/5 · {MINI_CHECKIN_LABELS[miniCondition]}
                 </span>
               </div>
@@ -260,7 +260,7 @@ export default function Onboarding() {
                   onClick={() => setSelectedGoalPreset(presetKey)}
                   className={`w-full text-left rounded-2xl border p-4 transition-colors ${
                     selected
-                      ? 'border-violet-500 bg-violet-500/10'
+                      ? 'border-[var(--action-primary)] bg-blue-50'
                       : 'border-[var(--border-color)] bg-[var(--bg-secondary)]'
                   }`}
                 >

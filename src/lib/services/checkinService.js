@@ -1,3 +1,4 @@
+import { getActiveUserRows } from './userData';
 /**
  * CheckIn Service
  *
@@ -158,7 +159,7 @@ export function exportCheckIns(userId) {
   return {
     exportedAt: new Date().toISOString(),
     version: '1.1',
-    checkIns: userId ? all.filter(l => l.userId === userId) : all,
+    checkIns: getActiveUserRows(all, userId),
   };
 }
 

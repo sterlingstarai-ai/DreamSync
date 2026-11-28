@@ -139,13 +139,13 @@ describe('useForecastStore', () => {
     });
 
     useForecastStore.getState().deleteForecast(forecast.id);
-    expect(useForecastStore.getState().forecasts).toHaveLength(0);
+    expect(useForecastStore.getState().getRecentForecasts('user-1')).toHaveLength(0);
   });
 
   it('should not crash when recording actual for missing forecast', () => {
     useForecastStore.getState().recordActual('nonexistent', { condition: 3 });
     // Should not throw
-    expect(useForecastStore.getState().forecasts).toHaveLength(0);
+    expect(useForecastStore.getState().getRecentForecasts('user-1')).toHaveLength(0);
   });
 
   it('should toggle action suggestion completion', async () => {
@@ -254,8 +254,8 @@ describe('useForecastStore', () => {
     expect(useForecastStore.getState().forecasts).toEqual([]);
   });
 
-  describe('data cap', () => {
-    it('should cap forecasts at MAX_FORECASTS (365)', async () => {
+  describe('history retention', () => {
+    it('keeps older forecasts when adding beyond 365 records', async () => {
       // Pre-fill with 365 forecasts (all different dates to avoid dedup)
       const forecasts = Array.from({ length: 365 }, (_, i) => ({
         id: `fc-${i}`,
@@ -275,7 +275,7 @@ describe('useForecastStore', () => {
         recentLogs: [],
       });
 
-      expect(useForecastStore.getState().forecasts.length).toBeLessThanOrEqual(365);
+      expect(useForecastStore.getState().forecasts).toHaveLength(366);
     });
   });
 });

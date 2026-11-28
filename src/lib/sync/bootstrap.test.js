@@ -554,4 +554,17 @@ describe('bootstrapRemoteAccount', () => {
     expect(water?.deletedAt).toBe('2026-03-09T08:00:00.000Z'); // stays deleted
     expect(tree).toMatchObject({ id: 'symbol-orphan', meaning: '성장에 대한 나의 해석' }); // preserved
   });
+
+  it('does not apply a bootstrap response after session restoration was cancelled', async () => {
+    const { bootstrapRemoteAccount } = await import('./bootstrap');
+    let resolvePull;
+    mocks.pullBootstrapData.mockReturnValue(new Promise(resolve => { resolvePull = resolve; }));
+    const controller = new AbortController();
+    const pending = bootstrapRemoteAccount({ nextUserId: 'remote-1', signal: controller.signal });
+    controller.abort();
+    resolvePull({ dreams: [{ id: 'late', userId: 'remote-1' }] });
+    expect(await pending).toEqual({ mode: 'cancelled' });
+    expect(useDreamStore.getState().dreams).toEqual([]);
+  });
+
 });

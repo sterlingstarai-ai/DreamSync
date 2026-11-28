@@ -21,7 +21,7 @@ import SentryAdapter from '../analytics/sentry';
 
 const EDGE_URL = import.meta.env.VITE_EDGE_FUNCTION_URL;
 const MAX_FALLBACK = 5;
-const REQUEST_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 45_000;
 const ALLOW_MOCK_FALLBACK = !import.meta.env.PROD;
 
 let fallbackCount = 0;
@@ -116,11 +116,7 @@ async function callEdgeFunction(type, payload) {
     clearTimeout(timeoutId);
 
     // rate limit은 fallback 안 함
-    if (err instanceof AppError && [
-      ERROR_CODES.AI_RATE_LIMIT,
-      ERROR_CODES.AUTH_REQUIRED,
-      ERROR_CODES.AUTH_INVALID,
-    ].includes(err.code)) {
+    if (err instanceof AppError) {
       throw err;
     }
 
@@ -201,7 +197,7 @@ export const EdgeAIAdapter = {
   async generateForecast(params) {
     logger.info('[EdgeAI] generateForecast 호출');
 
-    const { recentDreams = [], recentCheckIns = [], avgCondition, avgStress } = params;
+    const { recentDreams = [], recentLogs = [], recentCheckIns = recentLogs, avgCondition, avgStress } = params;
     const payload = { recentDreams, recentCheckIns, avgCondition, avgStress };
 
     const result = await callEdgeFunction('generateForecast', payload);

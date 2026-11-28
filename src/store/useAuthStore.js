@@ -10,9 +10,23 @@ import analytics from '../lib/adapters/analytics';
 import { getAPIAdapter } from '../lib/adapters/api';
 import { bootstrapRemoteAccount } from '../lib/sync/bootstrap';
 import { getPlatformLabel } from '../lib/platform';
+import { requestFlush } from '../lib/offline/syncQueue';
+import { Network } from '@capacitor/network';
 
 const MIN_PASSWORD_LENGTH = 6;
 const PASSWORD_HASH_VERSION = 1;
+let metadataSync = Promise.resolve();
+let sessionRestore = null;
+let sessionRestoreController = null;
+const confirmedAccountDeletions = new Set();
+
+function persistedAuthState(state) {
+  return {
+    user: state.user, token: state.token, isAuthenticated: state.isAuthenticated,
+    pendingMetadataByUser: state.pendingMetadataByUser, signedOutLocally: state.signedOutLocally,
+    pendingAccountDeletion: state.pendingAccountDeletion,
+  };
+}
 
 /**
  * 기본 사용자 설정
@@ -67,7 +81,7 @@ function getRemoteUserSettings(previousUser, nextUser, bootstrapOptions) {
   if (previousUser?.id === nextUser?.id || bootstrapOptions.allowLocalPromotion) {
     return previousUser?.settings || defaultSettings;
   }
-  return defaultSettings;
+  return null;
 }
 
 async function cleanupRemoteSession(api) {
@@ -85,7 +99,7 @@ function buildSupabaseUser(authUser, fallbackName, settings) {
     email: normalizedEmail,
     name: authUser?.user_metadata?.name || fallbackName || normalizedEmail.split('@')[0],
     avatar: authUser?.user_metadata?.avatar || null,
-    settings: settings || defaultSettings,
+    settings: { ...defaultSettings, ...(authUser?.user_metadata?.settings || {}), ...(settings || {}) },
     onboardingCompleted: Boolean(authUser?.user_metadata?.onboardingCompleted),
     createdAt: authUser?.created_at || new Date().toISOString(),
     authProvider: 'supabase',
@@ -139,6 +153,9 @@ const useAuthStore = create(
       token: null,
       isAuthenticated: false,
       isLoading: false,
+      pendingMetadataByUser: {},
+      signedOutLocally: false,
+      pendingAccountDeletion: null,
 
       // 액션
       /**
@@ -174,11 +191,16 @@ const useAuthStore = create(
               return { success: false, error: 'Supabase 설정이 완료되지 않았습니다.' };
             }
 
-            const data = await api.signUp(normalizedEmail, password);
+            const data = await api.signUp(normalizedEmail, password, { name: name || normalizedEmail.split('@')[0] });
             const authUser = data?.user || data?.session?.user;
             if (!authUser?.id) {
               set({ isLoading: false });
               return { success: false, error: '회원가입에 실패했습니다.' };
+            }
+
+            if (!data?.session?.access_token) {
+              set({ isLoading: false });
+              return { success: true, requiresEmailConfirmation: true, email: normalizedEmail };
             }
 
             const remoteIdentity = {
@@ -191,6 +213,7 @@ const useAuthStore = create(
               name,
               getRemoteUserSettings(previousUser, remoteIdentity, bootstrapOptions),
             );
+            Object.assign(user, get().pendingMetadataByUser[authUser.id] || {});
             const token = data?.session?.access_token || null;
 
             await bootstrapRemoteAccount({
@@ -203,7 +226,10 @@ const useAuthStore = create(
               token,
               isAuthenticated: true,
               isLoading: false,
+              signedOutLocally: false,
             });
+            requestFlush();
+            void get().syncUserMetadata(user.id);
 
             analytics.identify(user.id, {
               name: user.name,
@@ -318,6 +344,7 @@ const useAuthStore = create(
               null,
               getRemoteUserSettings(previousUser, remoteIdentity, bootstrapOptions),
             );
+            Object.assign(user, get().pendingMetadataByUser[authUser.id] || {});
             const token = data?.session?.access_token || null;
 
             await bootstrapRemoteAccount({
@@ -330,7 +357,10 @@ const useAuthStore = create(
               token,
               isAuthenticated: true,
               isLoading: false,
+              signedOutLocally: false,
             });
+            requestFlush();
+            void get().syncUserMetadata(user.id);
 
             analytics.identify(user.id, {
               name: user.name,
@@ -410,11 +440,107 @@ const useAuthStore = create(
         return { success: true, user: currentUser };
       },
 
+      /** Retry durable profile/onboarding changes only for the matching session. */
+      syncUserMetadata: (userId = get().user?.id) => {
+        const operation = metadataSync.catch(() => {}).then(async () => {
+          const pending = get().pendingMetadataByUser[userId];
+          if (!pending || !isRemoteAuthMode()) return { success: true };
+          const api = getAPIAdapter();
+          if (typeof api.updateUserMetadata !== 'function') return { success: false };
+          try {
+            await api.updateUserMetadata(pending, userId);
+            if (get().user?.id !== userId) return { success: true };
+            set(state => {
+              const current = state.pendingMetadataByUser[userId] || {};
+              const remaining = Object.fromEntries(Object.entries(current).filter(([key, value]) =>
+                JSON.stringify(value) !== JSON.stringify(pending[key])
+              ));
+              const pendingMetadataByUser = { ...state.pendingMetadataByUser };
+              if (Object.keys(remaining).length) pendingMetadataByUser[userId] = remaining;
+              else delete pendingMetadataByUser[userId];
+              return { pendingMetadataByUser };
+            });
+            return { success: true };
+          } catch (error) {
+            // Keep the local change durable for the next login/session restore.
+            return { success: false, error: error?.message };
+          }
+        });
+        metadataSync = operation.then(() => {});
+        return operation;
+      },
+
+      /** Reconcile the persisted app login with Supabase, retaining offline access. */
+      restoreSession: () => {
+        if (sessionRestore) return sessionRestore;
+        const controller = new AbortController();
+        sessionRestoreController = controller;
+        let timeoutId;
+        const restoration = (async () => {
+          if (!useAuthStore.persist.hasHydrated()) {
+            await new Promise(resolve => {
+              const unsubscribe = useAuthStore.persist.onFinishHydration(() => { unsubscribe(); resolve(); });
+            });
+          }
+          if (!isRemoteAuthMode()) return { mode: 'local' };
+          if (get().signedOutLocally) return { mode: 'signed_out' };
+          if (controller.signal.aborted) return { mode: 'offline' };
+          const previous = get();
+          const api = getAPIAdapter();
+          try {
+            const network = await Network.getStatus();
+            if (!network.connected || controller.signal.aborted) return { mode: 'offline' };
+            const session = await api.getSession();
+            if (get().signedOutLocally) return { mode: 'signed_out' };
+            if (controller.signal.aborted) return { mode: 'offline' };
+            if (!session?.user?.id || !session.access_token) {
+              if (previous.user?.authProvider === 'supabase') {
+                set({ token: null, isAuthenticated: false, isLoading: false });
+              }
+              return { mode: 'signed_out' };
+            }
+            const sameUser = previous.user?.id === session.user.id;
+            const user = {
+              ...buildSupabaseUser(session.user, null, sameUser ? previous.user.settings : null),
+              ...(get().pendingMetadataByUser[session.user.id] || {}),
+            };
+            set({ user, token: session.access_token, isAuthenticated: true, isLoading: false });
+            await get().syncUserMetadata(user.id);
+            if (controller.signal.aborted || get().signedOutLocally) return { mode: 'cached' };
+            try {
+              await bootstrapRemoteAccount({ nextUserId: user.id, allowLocalPromotion: false, signal: controller.signal });
+            } catch (error) {
+              return { mode: 'cached', error: error?.message };
+            }
+            requestFlush();
+            return { mode: 'restored' };
+          } catch (error) {
+            if (error?.status === 401 || error?.status === 403 || ['refresh_token_not_found', 'refresh_token_already_used'].includes(error?.code)) {
+              set({ token: null, isAuthenticated: false, isLoading: false });
+              return { mode: 'signed_out' };
+            }
+            return { mode: 'offline', error: error?.message };
+          }
+        })();
+        const deadline = new Promise(resolve => {
+          timeoutId = setTimeout(() => {
+            controller.abort();
+            resolve({ mode: 'offline', error: '세션 복원이 지연되어 저장된 기록으로 시작합니다.' });
+          }, 8000);
+        });
+        sessionRestore = Promise.race([restoration, deadline]).finally(() => {
+          clearTimeout(timeoutId);
+          sessionRestore = null;
+          if (sessionRestoreController === controller) sessionRestoreController = null;
+        });
+        return sessionRestore;
+      },
+
       /**
        * 로그아웃
        */
       signOut: async () => {
-        set({ isLoading: true });
+        set({ isLoading: true, signedOutLocally: isRemoteAuthMode() });
 
         await new Promise(resolve => setTimeout(resolve, 300));
 
@@ -440,6 +566,65 @@ const useAuthStore = create(
         return { success: true };
       },
 
+      /** Delete the account itself; record-only erasure remains a separate action. */
+      deleteAccount: async () => {
+        const { user, isAuthenticated, isLoading, signedOutLocally } = get();
+        if (!user?.id || !isAuthenticated) return { success: false, error: '삭제할 계정에 로그인해주세요.' };
+        if (isLoading) return { success: false, error: '진행 중인 작업이 끝난 후 다시 시도해주세요.' };
+        const remote = user.authProvider === 'supabase';
+        sessionRestoreController?.abort();
+        set({ isLoading: true, signedOutLocally: true });
+        try {
+          if (remote && !confirmedAccountDeletions.has(user.id) && get().pendingAccountDeletion !== user.id) {
+            const api = getAPIAdapter();
+            if (typeof api.deleteAccount !== 'function') throw new Error('서버 계정 삭제가 설정되지 않았습니다. 고객지원에 문의해주세요.');
+            const result = await api.deleteAccount(user.id);
+            if (result?.success !== true) throw new Error('서버 계정 삭제를 확인하지 못했습니다. 다시 시도해주세요.');
+            confirmedAccountDeletions.add(user.id);
+            set({ pendingAccountDeletion: user.id });
+            await zustandStorage.setItem('auth', JSON.stringify({ state: persistedAuthState(get()), version: 2 }));
+          }
+          if (get().user?.id !== user.id) throw new Error('로그인 계정이 변경되었습니다. 다시 확인해주세요.');
+          if (remote) await getAPIAdapter().clearDeletedSession(user.id);
+          const [{ purgeLocalUserData }, { default: settings }, { default: features }, { cancelOwnedNotifications }, { default: sentry }, { resetSourceDeviceId }] = await Promise.all([
+            import('../lib/services/accountDataService'),
+            import('./useSettingsStore'),
+            import('./useFeatureFlagStore'),
+            import('../lib/notifications/scheduler'),
+            import('../lib/adapters/analytics/sentry'),
+            import('../lib/sync/metadata'),
+          ]);
+          await purgeLocalUserData(user.id);
+          await cancelOwnedNotifications();
+          resetSourceDeviceId();
+          analytics.reset();
+          sentry.setUser(null);
+          settings.getState().resetSettings();
+          features.getState().resetFlags();
+          await Promise.all([zustandStorage.removeItem('settings'), zustandStorage.removeItem('features')]);
+          const pendingMetadataByUser = { ...get().pendingMetadataByUser };
+          delete pendingMetadataByUser[user.id];
+          const cleared = { user: null, token: null, isAuthenticated: false, pendingMetadataByUser, signedOutLocally: remote, pendingAccountDeletion: null };
+          await zustandStorage.setItem('auth', JSON.stringify({ state: cleared, version: 2 }));
+          set({ ...cleared, isLoading: false });
+          // A remote account retains only a content-free logout fence, so a stale
+          // SDK session can never restore the removed account after an app restart.
+          if (!remote && Object.keys(pendingMetadataByUser).length === 0) await zustandStorage.removeItem('auth');
+          confirmedAccountDeletions.delete(user.id);
+          return { success: true };
+        } catch (error) {
+          const remoteDeleted = confirmedAccountDeletions.has(user.id) || get().pendingAccountDeletion === user.id;
+          if (get().user?.id === user.id) set({ isLoading: false, signedOutLocally: remoteDeleted || signedOutLocally });
+          return {
+            success: false,
+            remoteDeleted,
+            error: remoteDeleted
+              ? '서버 계정은 삭제했지만 기기 정리를 완료하지 못했습니다. 다시 삭제를 눌러 정리해주세요.'
+              : error?.message || '계정 삭제를 완료하지 못했습니다. 다시 시도해주세요.',
+          };
+        }
+      },
+
       /**
        * 사용자 정보 업데이트
        * @param {Object} updates
@@ -448,12 +633,18 @@ const useAuthStore = create(
         const { user } = get();
         if (!user) return;
 
-        set({
-          user: {
-            ...user,
-            ...updates,
-          },
-        });
+        const metadata = Object.fromEntries(
+          ['name', 'avatar', 'settings', 'onboardingCompleted']
+            .filter(key => Object.prototype.hasOwnProperty.call(updates || {}, key))
+            .map(key => [key, updates[key]]),
+        );
+        set(state => ({
+          user: { ...user, ...updates },
+          pendingMetadataByUser: user.authProvider === 'supabase'
+            ? { ...state.pendingMetadataByUser, [user.id]: { ...state.pendingMetadataByUser[user.id], ...metadata } }
+            : state.pendingMetadataByUser,
+        }));
+        if (user.authProvider === 'supabase') void get().syncUserMetadata(user.id);
         if (updates?.name) {
           analytics.setUserProperty('$name', updates.name);
         }
@@ -467,15 +658,7 @@ const useAuthStore = create(
         const { user } = get();
         if (!user) return;
 
-        set({
-          user: {
-            ...user,
-            settings: {
-              ...user.settings,
-              ...settings,
-            },
-          },
-        });
+        get().updateUser({ settings: { ...user.settings, ...settings } });
       },
 
       /**
@@ -485,12 +668,7 @@ const useAuthStore = create(
         const { user } = get();
         if (!user) return;
 
-        set({
-          user: {
-            ...user,
-            onboardingCompleted: true,
-          },
-        });
+        get().updateUser({ onboardingCompleted: true });
         analytics.setUserProperty('onboarding_completed', true);
       },
 
@@ -503,6 +681,9 @@ const useAuthStore = create(
           token: null,
           isAuthenticated: false,
           isLoading: false,
+          pendingMetadataByUser: {},
+          signedOutLocally: false,
+          pendingAccountDeletion: null,
         });
       },
     }),
@@ -510,11 +691,7 @@ const useAuthStore = create(
       name: 'auth',
       version: 2,
       storage: createJSONStorage(() => zustandStorage),
-      partialize: (state) => ({
-        user: state.user,
-        token: state.token,
-        isAuthenticated: state.isAuthenticated,
-      }),
+      partialize: persistedAuthState,
       migrate: (persisted, version) => {
         if (version === 0) return { .../** @type {any} */ (persisted) };
         const next = /** @type {any} */ (persisted) || {};

@@ -6,6 +6,7 @@ import { Network } from '@capacitor/network';
 import storage from '../adapters/storage';
 import { getAPIAdapter } from '../adapters/api';
 import { getSourceDeviceId } from '../sync/metadata';
+import { createDeletedRecord } from '../sync/deletion';
 import logger from '../utils/logger';
 import SentryAdapter from '../adapters/analytics/sentry';
 
@@ -32,6 +33,8 @@ const state = {
 };
 
 let isFlushing = false;
+let persistence = Promise.resolve();
+const discardedUserIds = new Set();
 
 function notify() {
   const snapshot = getSyncStatusSnapshot();
@@ -49,12 +52,20 @@ function updateStatus(partial) {
   notify();
 }
 
-async function persist() {
-  await storage.set(QUEUE_KEY, state.items);
+function persistSnapshot(key, items) {
+  const snapshot = JSON.parse(JSON.stringify(items));
+  // Native Preferences writes may complete out of order. Serialize snapshots so
+  // an older enqueue cannot overwrite a newer deletion or completed flush.
+  persistence = persistence.catch(() => {}).then(() => storage.set(key, snapshot));
+  return persistence;
 }
 
-async function persistDead() {
-  await storage.set(DEAD_LETTER_KEY, state.deadItems);
+function persist() {
+  return persistSnapshot(QUEUE_KEY, state.items);
+}
+
+function persistDead() {
+  return persistSnapshot(DEAD_LETTER_KEY, state.deadItems);
 }
 
 function toDeadLetter(item, errorMessage) {
@@ -144,6 +155,14 @@ async function processBatch(batch) {
     throw new Error('원격 동기화 설정이 완료되지 않았습니다.');
   }
 
+  if (typeof api.getSession === 'function') {
+    const session = await api.getSession();
+    const userId = session?.user?.id;
+    const eligible = userId ? batch.filter(item => item.payload?.userId === userId) : [];
+    // Signing out or switching accounts must not consume another account's retries.
+    if (eligible.length === 0) return { succeeded: [], failed: [] };
+    return await api.processSyncBatch(eligible);
+  }
   return await api.processSyncBatch(batch);
 }
 
@@ -194,6 +213,7 @@ export async function disposeSyncQueue() {
 }
 
 export async function enqueue(input) {
+  if (discardedUserIds.has(input.payload?.userId)) return;
   const item = normalizeQueueItem(input);
   state.items.push(item);
   await persist();
@@ -208,6 +228,10 @@ export async function enqueue(input) {
 }
 
 export async function flush() {
+  if (!state.status.isOnline) {
+    updateStatus({ status: 'offline' });
+    return;
+  }
   if (isFlushing || state.items.length === 0) {
     if (state.items.length === 0) {
       updateStatus({ status: state.status.isOnline ? 'idle' : 'offline' });
@@ -319,6 +343,7 @@ function partitionAfterFlush(succeeded, failedById) {
 }
 
 async function commitDeadLetter(newlyDead) {
+  newlyDead = newlyDead.filter(item => !discardedUserIds.has(item.payload?.userId));
   if (newlyDead.length === 0) return;
   state.deadItems = [...state.deadItems, ...newlyDead];
   await persistDead();
@@ -350,6 +375,7 @@ export function subscribe(listener) {
 }
 
 export async function clearQueue() {
+  discardedUserIds.clear();
   state.items = [];
   state.deadItems = [];
   await persist();
@@ -443,4 +469,52 @@ export async function clearAllDeadLetters() {
   state.deadItems = [];
   await persistDead();
   notify();
+}
+
+/** Replace all of one account's pending/rejected payloads with content-free deletes. */
+export async function replaceUserChangesWithDeletions(userId, records = []) {
+  const byRecord = new Map();
+  for (const item of [...state.items, ...state.deadItems]) {
+    if (item.payload?.userId !== userId) continue;
+    const key = `${item.entity}:${item.recordId}`;
+    const existing = byRecord.get(key);
+    if (!existing || new Date(item.clientUpdatedAt) > new Date(existing.row.updatedAt)) {
+      byRecord.set(key, { entity: item.entity, row: item.payload });
+    }
+  }
+  for (const entry of records) byRecord.set(`${entry.entity}:${entry.row.id}`, entry);
+
+  const deletions = [...byRecord.values()].map(({ entity, row }) => {
+    const payload = createDeletedRecord(entity, row);
+    return normalizeQueueItem({
+      entity, op: 'delete', recordId: row.id, payload,
+      clientUpdatedAt: payload.updatedAt, sourceDeviceId: payload.sourceDeviceId,
+    });
+  });
+  state.items = [...state.items.filter(item => item.payload?.userId !== userId), ...deletions];
+  // Persist replacement tombstones before removing the recovery copy.
+  await persist();
+  state.deadItems = state.deadItems.filter(item => item.payload?.userId !== userId);
+  await persistDead();
+  updateStatus({ status: state.status.isOnline ? 'syncing' : 'offline', lastError: null });
+  if (state.status.isOnline) requestFlush();
+}
+
+/** Forget an already deleted account, including rejected and in-flight payloads. */
+export async function discardUserChanges(userId) {
+  if (!userId) throw new Error('삭제할 사용자 정보가 없습니다.');
+  discardedUserIds.add(userId);
+  state.items = state.items.filter(item => item.payload?.userId !== userId);
+  state.deadItems = state.deadItems.filter(item => item.payload?.userId !== userId);
+  await persist();
+  await persistDead();
+  updateStatus({ status: state.status.isOnline ? 'idle' : 'offline', lastError: null });
+}
+
+/** Schedule remote work after local durability has been acknowledged. */
+export function requestFlush() {
+  void flush().catch(error => {
+    logger.error('[SyncQueue] background flush failed:', error);
+    updateStatus({ status: 'error', lastError: error?.message || '동기화에 실패했습니다.' });
+  });
 }

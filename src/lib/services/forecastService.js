@@ -1,3 +1,4 @@
+import { getActiveUserRows } from './userData';
 /**
  * Forecast Service
  *
@@ -117,7 +118,7 @@ export function exportForecasts(userId) {
   return {
     exportedAt: new Date().toISOString(),
     version: '1.1',
-    forecasts: userId ? all.filter(f => f.userId === userId) : all,
+    forecasts: getActiveUserRows(all, userId),
   };
 }
 

@@ -134,7 +134,7 @@ const useCoachPlanStore = create(
         set((state) => {
           const userPlans = state.plansByUser[userId] || {};
           const plan = userPlans[date];
-          if (!plan) return state;
+          if (!plan || plan.deletedAt) return state;
 
           const nextTasks = (plan.tasks || []).map((task) => {
             if (task.id !== taskId) return task;

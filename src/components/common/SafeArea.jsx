@@ -11,7 +11,7 @@ export function PageContainer({ children, className = '', noPadding = false }) {
   return (
     <div
       className={`
-        min-h-screen
+        min-h-[100dvh] page-shell
         safe-area-top
         ${noPadding ? '' : 'px-4 pb-24'}
         ${className}
@@ -33,7 +33,7 @@ export function PageHeader({
   className = '',
 }) {
   return (
-    <header className={`sticky top-0 z-30 safe-area-top bg-[var(--bg-primary)]/90 backdrop-blur-md ${className}`}>
+    <header className={`sticky top-[var(--app-banner-offset,0px)] z-30 safe-area-top material-glass ${className}`}>
       <div className="flex items-center justify-between h-14 px-4">
         <div className="flex items-center gap-3">
           {leftAction}
@@ -99,8 +99,8 @@ export function EmptyState({
   return (
     <div className={`flex flex-col items-center justify-center py-12 px-4 text-center ${className}`}>
       {Icon && (
-        <div className="w-16 h-16 rounded-full bg-[var(--bg-tertiary)] flex items-center justify-center mb-4">
-          <Icon className="w-8 h-8 text-[var(--text-muted)]" />
+        <div className="w-16 h-16 rounded-[1.25rem] bg-[var(--surface-subtle)] flex items-center justify-center mb-4">
+          <Icon className="w-7 h-7 text-[var(--action-primary)]" />
         </div>
       )}
       <h3 className="text-lg font-medium text-[var(--text-primary)] mb-1">

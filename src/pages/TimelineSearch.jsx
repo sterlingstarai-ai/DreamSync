@@ -173,8 +173,8 @@ function TimelineItem({ item, onOpen }) {
           <div className="flex items-center gap-2 mb-1">
             <span className={`text-xs px-2 py-0.5 rounded-full ${
               isDream
-                ? 'bg-violet-500/20 text-violet-300'
-                : 'bg-blue-500/20 text-blue-300'
+                ? 'bg-blue-50 text-[var(--action-contrast)]'
+                : 'bg-emerald-50 text-[var(--status-success-contrast)]'
             }`}
             >
               {isDream ? '꿈' : '체크인'}
@@ -191,7 +191,7 @@ function TimelineItem({ item, onOpen }) {
             {(item.symbols || []).slice(0, 3).map(symbol => (
               <span
                 key={`${item.id}:${symbol}`}
-                className="text-xs px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-300"
+                className="rounded-full bg-blue-50 px-2 py-0.5 text-xs text-[var(--action-contrast)]"
               >
                 #{symbol}
               </span>

@@ -5,7 +5,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Moon, Mic, MicOff, Sparkles, X, ChevronDown, ChevronUp,
-  Save, Loader2
+  Save, Loader2, ImageDown
 } from 'lucide-react';
 import {
   PageContainer, PageHeader, Card, Button, Textarea,
@@ -17,15 +17,18 @@ import useVoiceInput from '../hooks/useVoiceInput';
 import { formatFriendlyDate } from '../lib/utils/date';
 import { getIntensityLabel } from '../lib/ai/analyzeDream';
 import analytics from '../lib/adapters/analytics';
+import ShareCardModal from '../components/share/ShareCardModal';
+import { buildDreamShareCard } from '../lib/share/shareCard';
 
 export default function DreamCapture() {
   const [searchParams] = useSearchParams();
   const toast = useToast();
+  const [shareCard, setShareCard] = useState(null);
 
   const {
     dreams, todayDreams, isLoading, isAnalyzing,
     error: dreamError, clearError: clearDreamError,
-    createDream, getDreamById
+    createDream, getDreamById, analyzeAndSyncSymbols
   } = useDreams();
 
   // 에러 발생 시 토스트 표시
@@ -102,6 +105,12 @@ export default function DreamCapture() {
     setShowAnalysis(true);
   };
 
+  // 분석은 저장과 분리된 비동기 작업이라, 분석 중 화면을 떠나면 analysis 가 null 로 남는다.
+  // 그 경우 사용자가 직접 다시 분석할 수 있어야 한다(예전에는 복구 수단이 아예 없었다).
+  const handleReanalyze = async (dreamId) => {
+    await analyzeAndSyncSymbols(dreamId);
+  };
+
   return (
     <>
       <PageContainer className="pb-24">
@@ -114,7 +123,7 @@ export default function DreamCapture() {
         <section className="mb-6">
           <Card padding="lg">
             <div className="flex items-center gap-2 mb-3">
-              <Moon className="w-5 h-5 text-violet-400" />
+              <Moon className="w-5 h-5 text-[var(--action-primary)]" />
               <span className="font-medium text-[var(--text-primary)]">
                 어젯밤 어떤 꿈을 꾸셨나요?
               </span>
@@ -186,6 +195,8 @@ export default function DreamCapture() {
             <DreamAnalysisView
               dream={selectedDream}
               isAnalyzing={isAnalyzing && selectedDream.id === selectedDreamId}
+              onReanalyze={() => handleReanalyze(selectedDream.id)}
+              onShare={() => setShareCard(buildDreamShareCard(selectedDream))}
               onClose={() => {
                 setShowAnalysis(false);
                 setSelectedDreamId(null);
@@ -222,6 +233,7 @@ export default function DreamCapture() {
       </PageContainer>
 
       <BottomNav />
+      {shareCard && <ShareCardModal card={shareCard} onClose={() => setShareCard(null)} />}
     </>
   );
 }
@@ -229,14 +241,14 @@ export default function DreamCapture() {
 /**
  * 꿈 분석 결과 뷰
  */
-function DreamAnalysisView({ dream, isAnalyzing, onClose }) {
+function DreamAnalysisView({ dream, isAnalyzing, onClose, onReanalyze, onShare }) {
   const { analysis } = dream;
 
   return (
     <Card variant="gradient" padding="lg">
       <div className="flex items-start justify-between mb-4">
         <div className="flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-violet-400" />
+          <Sparkles className="w-5 h-5 text-[var(--action-primary)]" />
           <span className="font-semibold text-[var(--text-primary)]">
             AI 분석 결과
           </span>
@@ -252,20 +264,26 @@ function DreamAnalysisView({ dream, isAnalyzing, onClose }) {
 
       {isAnalyzing ? (
         <div className="flex items-center justify-center py-8 gap-3">
-          <Loader2 className="w-6 h-6 text-violet-400 animate-spin" />
+          <Loader2 className="w-6 h-6 text-[var(--action-primary)] animate-spin" />
           <span className="text-[var(--text-secondary)]">분석 중...</span>
         </div>
       ) : analysis ? (
         <div className="space-y-4">
-          {/* Summary */}
-          <div>
-            <p className="text-[var(--text-secondary)]">{analysis.summary}</p>
-          </div>
+          <Button variant="secondary" size="sm" onClick={onShare}>
+            <ImageDown className="w-4 h-4" aria-hidden="true" />
+            꿈 심볼 이미지 만들기
+          </Button>
+          {/* 해석 */}
+          {analysis.interpretation && (
+            <div>
+              <p className="text-[var(--text-secondary)]">{analysis.interpretation}</p>
+            </div>
+          )}
 
           {/* Intensity */}
           <div className="flex items-center gap-2">
             <span className="text-sm text-[var(--text-muted)]">감정 강도:</span>
-            <span className="text-sm font-medium text-violet-400">
+            <span className="text-sm font-medium text-[var(--action-primary)]">
               {getIntensityLabel(analysis.intensity)} ({analysis.intensity}/10)
             </span>
           </div>
@@ -278,7 +296,7 @@ function DreamAnalysisView({ dream, isAnalyzing, onClose }) {
                 {analysis.symbols.map((symbol, i) => (
                   <span
                     key={i}
-                    className="px-3 py-1.5 rounded-full bg-violet-500/10 text-violet-300 text-sm"
+                    className="rounded-full bg-blue-50 px-3 py-1.5 text-sm text-[var(--action-contrast)]"
                   >
                     {symbol.name}
                   </span>
@@ -295,10 +313,13 @@ function DreamAnalysisView({ dream, isAnalyzing, onClose }) {
                 {analysis.emotions.map((emotion, i) => (
                   <span
                     key={i}
-                    className="px-3 py-1.5 rounded-full text-sm"
+                    className="rounded-full px-3 py-1.5 text-sm"
                     style={{
-                      backgroundColor: `${emotion.color}20`,
-                      color: emotion.color
+                      // 어두운 카드 위에서는 감정 원색(예: blue-500)이 4.2:1 로 AA 미달이다.
+                      // 색은 배경 틴트로만 쓰고 글자는 밝은 잉크로 고정한다.
+                      backgroundColor: `${emotion.color}33`,
+                      color: 'var(--ink-on-night)',
+                      border: `1px solid ${emotion.color}66`,
                     }}
                   >
                     {emotion.name}
@@ -316,7 +337,7 @@ function DreamAnalysisView({ dream, isAnalyzing, onClose }) {
                 {analysis.themes.map((theme, i) => (
                   <span
                     key={i}
-                    className="px-3 py-1.5 rounded-full bg-blue-500/10 text-blue-300 text-sm"
+                    className="rounded-full bg-blue-50 px-3 py-1.5 text-sm text-[var(--action-contrast)]"
                   >
                     {theme}
                   </span>
@@ -325,17 +346,17 @@ function DreamAnalysisView({ dream, isAnalyzing, onClose }) {
             </div>
           )}
 
-          {/* Reflection Questions */}
-          {analysis.questions?.length > 0 && (
+          {/* 자기성찰 질문 */}
+          {analysis.reflectionQuestions?.length > 0 && (
             <div className="pt-4 border-t border-[var(--border-color)]">
               <p className="text-sm text-[var(--text-muted)] mb-2">자기성찰 질문</p>
               <ul className="space-y-2">
-                {analysis.questions.map((q, i) => (
+                {analysis.reflectionQuestions.map((q, i) => (
                   <li
                     key={i}
                     className="text-sm text-[var(--text-secondary)] flex items-start gap-2"
                   >
-                    <span className="text-violet-400">•</span>
+                    <span className="text-[var(--action-primary)]">•</span>
                     {q}
                   </li>
                 ))}
@@ -344,9 +365,19 @@ function DreamAnalysisView({ dream, isAnalyzing, onClose }) {
           )}
         </div>
       ) : (
-        <p className="text-[var(--text-muted)] text-center py-4">
-          분석 결과가 없습니다
-        </p>
+        <div className="py-4 text-center">
+          <p className="text-[var(--text-muted)]">
+            분석 결과가 없습니다
+          </p>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">
+            저장 직후 화면을 벗어나면 분석이 중단될 수 있어요.
+          </p>
+          {onReanalyze && (
+            <Button variant="secondary" size="sm" className="mt-3" onClick={onReanalyze}>
+              다시 분석하기
+            </Button>
+          )}
+        </div>
       )}
     </Card>
   );
@@ -361,11 +392,11 @@ function DreamListItem({ dream, isSelected, onClick }) {
       padding="md"
       hover
       onClick={onClick}
-      className={isSelected ? 'border-violet-500' : ''}
+      className={isSelected ? 'border-[var(--action-primary)]' : ''}
     >
       <div className="flex items-start gap-3">
-        <div className="w-10 h-10 rounded-xl bg-violet-500/10 flex items-center justify-center flex-shrink-0">
-          <Moon className="w-5 h-5 text-violet-400" />
+        <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0">
+          <Moon className="w-5 h-5 text-[var(--action-primary)]" />
         </div>
         <div className="flex-1 min-w-0">
           <p className="text-sm text-[var(--text-primary)] line-clamp-2">
@@ -375,9 +406,13 @@ function DreamListItem({ dream, isSelected, onClick }) {
             <span className="text-xs text-[var(--text-muted)]">
               {formatFriendlyDate(dream.createdAt.split('T')[0])}
             </span>
-            {dream.analysis && (
-              <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400">
+            {dream.analysis ? (
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-[var(--status-success-contrast)]">
                 분석 완료
+              </span>
+            ) : (
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-[var(--status-warning)]">
+                분석 안 됨
               </span>
             )}
           </div>

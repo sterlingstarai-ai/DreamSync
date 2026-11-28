@@ -8,16 +8,9 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import logger from '../lib/utils/logger';
 import analytics from '../lib/adapters/analytics';
 import SentryAdapter from '../lib/adapters/analytics/sentry';
-
-/**
- * 알림 ID 상수
- */
-const NOTIFICATION_IDS = {
-  MORNING_REMINDER: 1,
-  EVENING_REMINDER: 2,
-  WEEKLY_REPORT: 3,
-  TEST_NOTIFICATION: 9000,
-};
+import useAuthStore from '../store/useAuthStore';
+import useCheckInStore from '../store/useCheckInStore';
+import { NOTIFICATION_IDS, parseReminderTime, reminderMessage, applySchedules, cancelOwnedNotifications } from '../lib/notifications/scheduler';
 
 /**
  * 알림 훅
@@ -41,6 +34,7 @@ export default function useNotifications() {
       setHasPermission(granted);
       return granted;
     } catch (error) {
+      setHasPermission(false);
       logger.error('Failed to check notification permission:', error);
       SentryAdapter.setTag('notification_permission_failure', 'check');
       SentryAdapter.captureException(error, { context: 'notification_permission_check' });
@@ -113,6 +107,7 @@ export default function useNotifications() {
       setHasPermission(granted);
       return granted;
     } catch (error) {
+      setHasPermission(false);
       logger.error('Failed to request notification permission:', error);
       SentryAdapter.setTag('notification_permission_failure', 'request');
       SentryAdapter.captureException(error, { context: 'notification_permission_request' });
@@ -125,25 +120,24 @@ export default function useNotifications() {
    * @param {string} time - HH:mm 형식
    */
   const scheduleMorningReminder = useCallback(async (time) => {
+    const on = parseReminderTime(time);
+    if (!Capacitor.isNativePlatform() || !on) return false;
     if (!hasPermission) {
       const granted = await requestPermission();
       if (!granted) return false;
     }
 
     try {
-      const [hours, minutes] = time.split(':').map(Number);
+      const user = useAuthStore.getState().user;
+      const context = { name: user?.name || '', streak: user?.id ? useCheckInStore.getState().getStreak(user.id) : 0 };
 
       await LocalNotifications.schedule({
         notifications: [
           {
             id: NOTIFICATION_IDS.MORNING_REMINDER,
-            title: '어젯밤 꿈을 기억하시나요? 🌙',
-            body: '잊기 전에 꿈을 기록해보세요.',
+            ...reminderMessage('morning', context),
             schedule: {
-              on: {
-                hour: hours,
-                minute: minutes,
-              },
+              on,
               repeats: true,
             },
             sound: 'default',
@@ -164,25 +158,24 @@ export default function useNotifications() {
    * @param {string} time - HH:mm 형식
    */
   const scheduleEveningReminder = useCallback(async (time) => {
+    const on = parseReminderTime(time);
+    if (!Capacitor.isNativePlatform() || !on) return false;
     if (!hasPermission) {
       const granted = await requestPermission();
       if (!granted) return false;
     }
 
     try {
-      const [hours, minutes] = time.split(':').map(Number);
+      const user = useAuthStore.getState().user;
+      const context = { name: user?.name || '', streak: user?.id ? useCheckInStore.getState().getStreak(user.id) : 0 };
 
       await LocalNotifications.schedule({
         notifications: [
           {
             id: NOTIFICATION_IDS.EVENING_REMINDER,
-            title: '오늘 하루는 어땠나요? ✨',
-            body: '30초 체크인으로 하루를 마무리해보세요.',
+            ...reminderMessage('evening', context),
             schedule: {
-              on: {
-                hour: hours,
-                minute: minutes,
-              },
+              on,
               repeats: true,
             },
             sound: 'default',
@@ -202,6 +195,7 @@ export default function useNotifications() {
    * 주간 리포트 알림 설정 (일요일)
    */
   const scheduleWeeklyReportReminder = useCallback(async () => {
+    if (!Capacitor.isNativePlatform()) return false;
     if (!hasPermission) {
       const granted = await requestPermission();
       if (!granted) return false;
@@ -212,7 +206,7 @@ export default function useNotifications() {
         notifications: [
           {
             id: NOTIFICATION_IDS.WEEKLY_REPORT,
-            title: '이번 주 리포트가 준비되었어요 📊',
+            title: '이번 주 기록을 돌아볼 시간이에요 📊',
             body: '지난 한 주의 패턴을 확인해보세요.',
             schedule: {
               on: {
@@ -240,6 +234,7 @@ export default function useNotifications() {
    * @param {number} id
    */
   const cancelNotification = useCallback(async (id) => {
+    if (!Capacitor.isNativePlatform()) return true;
     try {
       await LocalNotifications.cancel({ notifications: [{ id }] });
       return true;
@@ -254,10 +249,7 @@ export default function useNotifications() {
    */
   const cancelAllNotifications = useCallback(async () => {
     try {
-      const pending = await LocalNotifications.getPending();
-      if (pending.notifications.length > 0) {
-        await LocalNotifications.cancel(pending);
-      }
+      await cancelOwnedNotifications();
       return true;
     } catch (error) {
       logger.error('Failed to cancel all notifications:', error);
@@ -270,7 +262,7 @@ export default function useNotifications() {
    * @param {number} [delayMinutes=1]
    */
   const scheduleTestNotification = useCallback(async (delayMinutes = 1) => {
-    if (!Capacitor.isNativePlatform()) return false;
+    if (!Capacitor.isNativePlatform() || !Number.isFinite(delayMinutes) || delayMinutes <= 0) return false;
 
     if (!hasPermission) {
       const granted = await requestPermission();
@@ -306,43 +298,21 @@ export default function useNotifications() {
    * 알림 설정 일괄 적용
    * @param {Object} settings
    */
-  const applyNotificationSettings = useCallback(async ({
-    enabled,
-    morningReminder,
-    morningTime,
-    eveningReminder,
-    eveningTime,
-    weeklyReport,
-  }) => {
-    if (!enabled) {
-      await cancelAllNotifications();
-      return;
+  const applyNotificationSettings = useCallback(async (settings) => {
+    const auth = useAuthStore.getState();
+    const user = auth.isAuthenticated ? auth.user : null;
+    try {
+      const applied = await applySchedules(settings, {
+        userId: user?.id, name: user?.name || '',
+        streak: user?.id ? useCheckInStore.getState().getStreak(user.id) : 0,
+      }, { requestPermission: true });
+      await checkPermission();
+      return applied;
+    } catch (error) {
+      logger.error('Failed to apply notification settings:', error);
+      return false;
     }
-
-    if (morningReminder) {
-      await scheduleMorningReminder(morningTime);
-    } else {
-      await cancelNotification(NOTIFICATION_IDS.MORNING_REMINDER);
-    }
-
-    if (eveningReminder) {
-      await scheduleEveningReminder(eveningTime);
-    } else {
-      await cancelNotification(NOTIFICATION_IDS.EVENING_REMINDER);
-    }
-
-    if (weeklyReport) {
-      await scheduleWeeklyReportReminder();
-    } else {
-      await cancelNotification(NOTIFICATION_IDS.WEEKLY_REPORT);
-    }
-  }, [
-    cancelAllNotifications,
-    scheduleMorningReminder,
-    scheduleEveningReminder,
-    scheduleWeeklyReportReminder,
-    cancelNotification,
-  ]);
+  }, [checkPermission]);
 
   return {
     // 상태

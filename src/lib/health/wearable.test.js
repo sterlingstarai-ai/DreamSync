@@ -228,6 +228,7 @@ describe('MockWearableProvider', () => {
 // ─── useSleepStore ───────────────────────────────────────────
 
 describe('useSleepStore', () => {
+  const userId = 'sleep-test-user';
   beforeEach(() => {
     useSleepStore.getState().reset();
   });
@@ -246,13 +247,13 @@ describe('useSleepStore', () => {
   });
 
   it('should add a sleep summary', () => {
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04'));
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04'), userId);
     expect(useSleepStore.getState().summaries).toHaveLength(1);
   });
 
   it('should replace existing summary for same date', () => {
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'manual', 480));
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'manual', 420));
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'manual', 480), userId);
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'manual', 420), userId);
 
     const summaries = useSleepStore.getState().summaries;
     expect(summaries).toHaveLength(1);
@@ -261,9 +262,9 @@ describe('useSleepStore', () => {
 
   it('should prioritize manual over auto data', () => {
     // First: manual entry
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'manual', 480));
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'manual', 480), userId);
     // Second: auto data tries to overwrite
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'healthkit', 420));
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'healthkit', 420), userId);
 
     const summaries = useSleepStore.getState().summaries;
     expect(summaries[0].totalSleepMinutes).toBe(480); // manual kept
@@ -271,53 +272,54 @@ describe('useSleepStore', () => {
   });
 
   it('should allow auto data when no manual exists', () => {
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'healthkit', 420));
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'healthconnect', 460));
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'healthkit', 420), userId);
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'healthconnect', 460), userId);
 
     const summaries = useSleepStore.getState().summaries;
     expect(summaries[0].totalSleepMinutes).toBe(460); // latest auto wins
   });
 
   it('should allow manual to overwrite auto data', () => {
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'healthkit', 420));
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'manual', 500));
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'healthkit', 420), userId);
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04', 'manual', 500), userId);
 
     const summaries = useSleepStore.getState().summaries;
     expect(summaries[0].totalSleepMinutes).toBe(500);
     expect(summaries[0].source).toBe('manual');
   });
 
-  it('should limit to 90 entries', () => {
+  it('should preserve older summaries beyond 90 entries', () => {
     for (let i = 0; i < 100; i++) {
       const d = `2026-${String(Math.floor(i / 28) + 1).padStart(2, '0')}-${String((i % 28) + 1).padStart(2, '0')}`;
-      useSleepStore.getState().setSleepSummary(makeSummary(d));
+      useSleepStore.getState().setSleepSummary(makeSummary(d), userId);
     }
-    expect(useSleepStore.getState().summaries.length).toBeLessThanOrEqual(90);
+    expect(useSleepStore.getState().summaries).toHaveLength(100);
+    expect(useSleepStore.getState().getSummaryByDate('2026-01-01', userId)).toBeDefined();
   });
 
   it('should get summary by date', () => {
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04'));
-    const result = useSleepStore.getState().getSummaryByDate('2026-02-04');
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04'), userId);
+    const result = useSleepStore.getState().getSummaryByDate('2026-02-04', userId);
     expect(result).toBeDefined();
     expect(result.date).toBe('2026-02-04');
   });
 
   it('should calculate coverage percentage', () => {
     // Add 3 of 7 days
-    useSleepStore.getState().setSleepSummary(makeSummary(new Date().toISOString().split('T')[0]));
-    const coverage = useSleepStore.getState().getCoverage(7);
+    useSleepStore.getState().setSleepSummary(makeSummary(new Date().toISOString().split('T')[0]), userId);
+    const coverage = useSleepStore.getState().getCoverage(7, userId);
     expect(coverage).toBeGreaterThanOrEqual(0);
     expect(coverage).toBeLessThanOrEqual(100);
   });
 
   it('should detect wearable data presence', () => {
-    expect(useSleepStore.getState().hasWearableData()).toBe(false);
+    expect(useSleepStore.getState().hasWearableData(userId)).toBe(false);
 
     useSleepStore.getState().setSleepSummary(makeSummary(
       new Date().toISOString().split('T')[0],
       'healthkit',
-    ));
-    expect(useSleepStore.getState().hasWearableData()).toBe(true);
+    ), userId);
+    expect(useSleepStore.getState().hasWearableData(userId)).toBe(true);
   });
 
   it('should batch-set summaries', () => {
@@ -325,12 +327,12 @@ describe('useSleepStore', () => {
       makeSummary('2026-02-01'),
       makeSummary('2026-02-02'),
       makeSummary('2026-02-03'),
-    ]);
+    ], userId);
     expect(useSleepStore.getState().summaries).toHaveLength(3);
   });
 
   it('should reset store', () => {
-    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04'));
+    useSleepStore.getState().setSleepSummary(makeSummary('2026-02-04'), userId);
     useSleepStore.getState().reset();
     expect(useSleepStore.getState().summaries).toHaveLength(0);
   });

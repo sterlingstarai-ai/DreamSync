@@ -13,7 +13,7 @@ const LocalAPIAdapter = {
   async processSyncBatch(batch = []) {
     return { succeeded: batch.map((item) => item.id), failed: [], processed: batch.length };
   },
-  async pullBootstrapData(_userId) {
+  async pullBootstrapData(_userId, _options = {}) {
     return {
       dreams: [],
       daily_logs: [],
@@ -29,8 +29,8 @@ const SupabaseAPIAdapter = {
   isConfigured() {
     return SupabaseStorageAdapter.isConfigured();
   },
-  async signUp(email, password) {
-    return await SupabaseStorageAdapter.signUp(email, password);
+  async signUp(email, password, metadata = {}) {
+    return await SupabaseStorageAdapter.signUp(email, password, metadata);
   },
   async signIn(email, password) {
     return await SupabaseStorageAdapter.signIn(email, password);
@@ -41,13 +41,22 @@ const SupabaseAPIAdapter = {
   async getSession() {
     return await SupabaseStorageAdapter.getSession();
   },
+  async updateUserMetadata(metadata, expectedUserId) {
+    return await SupabaseStorageAdapter.updateUserMetadata(metadata, expectedUserId);
+  },
+  async deleteAccount(expectedUserId) {
+    return await SupabaseStorageAdapter.deleteAccount(expectedUserId);
+  },
+  async clearDeletedSession(expectedUserId) {
+    return await SupabaseStorageAdapter.clearDeletedSession(expectedUserId);
+  },
   async processSyncBatch(batch = []) {
     // Pass the full batch through; syncPendingChanges reports per-item success so
     // the queue can drop only what actually synced and isolate poison rows.
     return await SupabaseStorageAdapter.syncPendingChanges(batch);
   },
-  async pullBootstrapData(userId) {
-    return await SupabaseStorageAdapter.pullBootstrapData(userId);
+  async pullBootstrapData(userId, options = {}) {
+    return await SupabaseStorageAdapter.pullBootstrapData(userId, options);
   },
 };
 

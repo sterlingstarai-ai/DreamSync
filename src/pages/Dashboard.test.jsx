@@ -107,6 +107,7 @@ vi.mock('../store/useCoachPlanStore', () => ({
 
 vi.mock('../lib/utils/date', () => ({
   formatFriendlyDate: (d) => d,
+  getTodayString: () => '2026-09-08',
 }));
 
 vi.mock('../lib/ai/generateForecast', () => ({

@@ -22,6 +22,7 @@ export default function Modal({
   className = '',
 }) {
   const dialogRef = useRef(null);
+  const openerRef = useRef(null);
 
   const sizes = {
     sm: 'max-w-sm',
@@ -65,14 +66,26 @@ export default function Modal({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, handleKeyDown]);
 
-  // 모달 열릴 때 첫 포커스 가능 요소로 자동 포커스
+  // 모달 열릴 때 첫 포커스 가능 요소로 자동 포커스, 닫힐 때 열었던 요소로 복귀.
+  // 열림(true) 상태에서만 effect 를 걸어야 cleanup 이 '닫힘' 시점에만 실행된다.
+  // (예전 구현은 false→true 전이에서도 cleanup 이 돌아 직전 오프너를 다시 포커스했고,
+  //  그 결과 두 번째 모달부터 첫 번째 트리거로 포커스가 돌아갔다.)
   useEffect(() => {
-    if (isOpen && dialogRef.current) {
-      const focusable = dialogRef.current.querySelectorAll(FOCUSABLE_SELECTOR);
-      if (focusable.length > 0) {
-        focusable[0].focus();
-      }
+    if (!isOpen) return undefined;
+
+    openerRef.current = document.activeElement;
+    const focusable = dialogRef.current?.querySelectorAll(FOCUSABLE_SELECTOR);
+    if (focusable?.length > 0) {
+      focusable[0].focus();
     }
+
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener instanceof HTMLElement && document.contains(opener)) {
+        opener.focus();
+      }
+    };
   }, [isOpen]);
 
   // 스크롤 방지
@@ -104,8 +117,7 @@ export default function Modal({
         ref={dialogRef}
         className={`
           relative w-full ${sizes[size]}
-          bg-[var(--bg-secondary)] border border-[var(--border-color)]
-          rounded-2xl shadow-2xl
+          modal-surface rounded-[1.5rem]
           animate-fade-in-up
           ${size === 'full' ? 'flex flex-col' : ''}
           ${className}
@@ -132,6 +144,7 @@ export default function Modal({
             {showCloseButton && (
               <button
                 onClick={onClose}
+                aria-label="닫기"
                 className="p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-tertiary)] transition-colors"
               >
                 <X className="w-5 h-5" />

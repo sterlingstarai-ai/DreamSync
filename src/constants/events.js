@@ -40,12 +40,16 @@ export const EVENTS = [
   { id: 'special_nothing', name: '특별한 일 없음', emoji: '📅', category: 'special' },
 ];
 
+/**
+ * 카테고리 색은 라이트 배경 위 12px 라벨 텍스트로 렌더된다.
+ * 500 계열(#3b82f6 등)은 1.9~3.8:1 로 WCAG AA(4.5:1) 미달이라 700 계열을 쓴다.
+ */
 export const EVENT_CATEGORIES = {
-  work: { name: '업무/학업', color: '#3b82f6' },
-  social: { name: '관계', color: '#ec4899' },
-  health: { name: '건강', color: '#10b981' },
-  hobby: { name: '여가', color: '#f59e0b' },
-  special: { name: '특별', color: '#8b5cf6' },
+  work: { name: '업무/학업', color: '#1d4ed8' },
+  social: { name: '관계', color: '#be185d' },
+  health: { name: '건강', color: '#047857' },
+  hobby: { name: '여가', color: '#b45309' },
+  special: { name: '특별', color: '#6d28d9' },
 };
 
 /**

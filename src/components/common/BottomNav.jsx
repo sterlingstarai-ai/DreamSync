@@ -31,8 +31,8 @@ export default function BottomNav() {
   };
 
   return (
-    <nav className="bottom-nav fixed bottom-0 left-0 right-0 z-40" aria-label="메인 내비게이션">
-      <div className="flex items-center justify-around h-16 max-w-lg mx-auto">
+    <nav className="bottom-nav fixed z-40" aria-label="메인 내비게이션">
+      <div className="flex items-center justify-around">
         {navItems.map((item) => {
           const isActive = location.pathname === item.path;
           const Icon = item.icon;
@@ -44,26 +44,23 @@ export default function BottomNav() {
               aria-label={item.label}
               aria-current={isActive ? 'page' : undefined}
               className={`
-                flex flex-col items-center justify-center
-                w-16 h-full gap-0.5
-                transition-colors duration-150
+                nav-item flex flex-col items-center justify-center
+                flex-1 gap-0.5
                 ${isActive
-                  ? 'text-violet-400'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                  ? 'nav-item-active'
+                  : ''
                 }
               `}
             >
               <div className="relative">
                 <Icon
-                  className={`w-6 h-6 transition-transform duration-150 ${
-                    isActive ? 'scale-110' : ''
-                  }`}
+                  className="w-5 h-5"
                 />
                 {isActive && (
-                  <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-violet-400" />
+                  <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[var(--action-primary)]" />
                 )}
               </div>
-              <span className="text-[10px] font-medium">{item.label}</span>
+              <span className="text-[0.6875rem] font-semibold">{item.label}</span>
             </button>
           );
         })}

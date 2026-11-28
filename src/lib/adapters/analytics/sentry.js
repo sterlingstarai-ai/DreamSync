@@ -1,189 +1,151 @@
-/**
- * Sentry Error Tracking Adapter (Phase 2+)
- *
- * 환경변수: VITE_SENTRY_DSN
- *
- * ⚠️ 중요: 민감 데이터 전송 금지
- * - 꿈 원문 ❌
- * - 감정 세부 내용 ❌
- * - 건강 데이터 ❌
- * - 에러 컨텍스트만 허용 ✅
- */
-
+/** Error reports are opt-out aware; free text and nested health data stay on device. */
 import logger from '../../utils/logger';
+import {
+  isSensitiveTelemetryKey,
+  isTelemetryAllowed,
+  observeTelemetryConsent,
+  sanitizeTelemetryProperties,
+} from './privacy';
 
 let Sentry = null;
-let isInitialized = false;
+let initializing = null;
+let stopObserving = null;
+const allowed = () => isTelemetryAllowed('crashReports');
 
-/**
- * Sentry 초기화
- */
-async function initialize() {
-  if (isInitialized) return;
+export function sanitizeBreadcrumb(breadcrumb) {
+  if (!breadcrumb || !allowed()) return null;
+  // Automatic UI/console breadcrumbs can contain rendered dreams and input text.
+  if (/^(console|ui\.)/.test(breadcrumb.category || '')) return null;
+  return {
+    ...breadcrumb,
+    ...(breadcrumb.message ? { message: '[REDACTED]' } : {}),
+    data: sanitizeTelemetryProperties(breadcrumb.data),
+  };
+}
 
-  const dsn = import.meta.env.VITE_SENTRY_DSN;
-  if (!dsn) {
-    logger.warn('[Sentry] DSN not configured');
-    return;
-  }
-
-  try {
-    // Dynamic import
-    Sentry = await import('@sentry/react');
-    Sentry.init({
-      dsn,
-      environment: import.meta.env.MODE,
-      release: `dreamsync@${import.meta.env.VITE_APP_VERSION || '0.0.1'}`,
-      tracesSampleRate: import.meta.env.PROD ? 0.1 : 1.0,
-      replaysSessionSampleRate: import.meta.env.PROD ? 0.01 : 0,
-      replaysOnErrorSampleRate: 1.0,
-      beforeSend(event) {
-        // 민감 데이터 필터링
-        return sanitizeEvent(event);
+export function sanitizeEvent(event) {
+  if (!event || !allowed()) return null;
+  return {
+    ...event,
+    // Browser request URLs/bodies and unstructured errors can contain user input.
+    request: undefined,
+    user: event.user?.id ? { id: event.user.id } : undefined,
+    ...(event.message ? { message: '[REDACTED]' } : {}),
+    ...(event.logentry ? { logentry: { message: '[REDACTED]' } } : {}),
+    extra: sanitizeTelemetryProperties(event.extra),
+    contexts: sanitizeTelemetryProperties(event.contexts),
+    tags: sanitizeTelemetryProperties(event.tags),
+    breadcrumbs: event.breadcrumbs?.map(sanitizeBreadcrumb).filter(Boolean),
+    ...(event.exception ? {
+      exception: {
+        ...event.exception,
+        values: event.exception.values?.map((exception) => ({
+          ...exception,
+          value: '[REDACTED]',
+          mechanism: sanitizeTelemetryProperties(exception.mechanism),
+          stacktrace: exception.stacktrace ? {
+            ...exception.stacktrace,
+            frames: exception.stacktrace.frames?.map((frame) => ({
+              ...frame,
+              vars: undefined,
+            })),
+          } : undefined,
+        })),
       },
-      beforeBreadcrumb(breadcrumb) {
-        // 민감 breadcrumb 필터링
-        return sanitizeBreadcrumb(breadcrumb);
-      },
-    });
-    isInitialized = true;
-    logger.log('[Sentry] Initialized');
-  } catch (error) {
-    logger.error('[Sentry] Init failed:', error);
-  }
+    } : {}),
+  };
 }
 
-/**
- * 이벤트에서 민감 데이터 제거
- */
-function sanitizeEvent(event) {
-  if (!event) return event;
-
-  // 민감 필드 패턴 (mask.js SENSITIVE_KEYS와 동기화)
-  const sensitivePatterns = [
-    /dream/i, /content/i, /emotion/i, /feeling/i,
-    /health/i, /sleep/i, /hrv/i, /personal/i,
-    /interpret/i, /meaning/i, /\bnote\b/i, /\btext\b/i,
-  ];
-
-  // extra 필터링
-  if (event.extra) {
-    for (const key of Object.keys(event.extra)) {
-      if (sensitivePatterns.some(p => p.test(key))) {
-        event.extra[key] = '[REDACTED]';
-      }
-    }
-  }
-
-  // contexts 필터링
-  if (event.contexts) {
-    for (const [, context] of Object.entries(event.contexts)) {
-      if (typeof context === 'object' && context !== null) {
-        for (const key of Object.keys(context)) {
-          if (sensitivePatterns.some(p => p.test(key))) {
-            context[key] = '[REDACTED]';
-          }
-        }
-      }
-    }
-  }
-
-  return event;
-}
-
-/**
- * Breadcrumb에서 민감 데이터 제거
- */
-function sanitizeBreadcrumb(breadcrumb) {
-  if (!breadcrumb) return breadcrumb;
-
-  const sensitiveCategories = ['dream', 'emotion', 'health'];
-
-  if (sensitiveCategories.includes(breadcrumb.category)) {
-    breadcrumb.data = { redacted: true };
-  }
-
-  return breadcrumb;
-}
-
-/**
- * 사용자 설정
- */
-function setUser(user) {
-  if (!isInitialized || !Sentry) return;
-
-  if (!user?.id) {
+function applyConsent() {
+  if (!Sentry) return;
+  const client = Sentry.getClient();
+  if (client) client.getOptions().enabled = allowed();
+  if (!allowed()) {
     Sentry.setUser(null);
-    return;
+    Sentry.getCurrentScope().clear();
+    Sentry.getIsolationScope().clear();
   }
-
-  Sentry.setUser({
-    id: user.id,
-    // 이메일, 이름 등 PII 제외
-  });
 }
 
-/**
- * 에러 캡처 (민감 데이터 제외)
- */
-function captureException(error, context = {}) {
-  if (!isInitialized || !Sentry) {
-    logger.error('[Sentry Mock] Exception:', error);
-    return;
-  }
+async function initializeSDK() {
+  if (!allowed() || !import.meta.env.VITE_SENTRY_DSN) return;
+  if (Sentry) { applyConsent(); return; }
+  if (initializing) return initializing;
 
-  // 컨텍스트에서 민감 데이터 제거
-  const safeContext = {};
-  for (const [key, value] of Object.entries(context)) {
-    if (typeof value === 'string' && value.length > 50) {
-      safeContext[key] = `[${value.length} chars]`;
-    } else if (typeof value === 'object') {
-      safeContext[key] = '[object]';
-    } else {
-      safeContext[key] = value;
+  initializing = (async () => {
+    try {
+      const sdk = await import('@sentry/react');
+      if (!allowed()) return;
+      sdk.init({
+        dsn: import.meta.env.VITE_SENTRY_DSN,
+        environment: import.meta.env.MODE,
+        release: `dreamsync@${import.meta.env.VITE_APP_VERSION || '0.0.1'}`,
+        sendDefaultPii: false,
+        sendClientReports: false,
+        integrations: (defaults) => defaults.filter((integration) => integration.name !== 'BrowserSession'),
+        enableLogs: false,
+        tracesSampleRate: 0,
+        replaysSessionSampleRate: 0,
+        replaysOnErrorSampleRate: 0,
+        beforeSend: sanitizeEvent,
+        beforeSendTransaction: (event) => allowed() ? sanitizeEvent(event) : null,
+        beforeBreadcrumb: sanitizeBreadcrumb,
+        transport: (options) => {
+          const transport = sdk.makeFetchTransport(options);
+          return {
+            ...transport,
+            // Check again at the last send boundary, after async event processing.
+            send: (envelope) => allowed() ? transport.send(envelope) : Promise.resolve({}),
+          };
+        },
+      });
+      Sentry = sdk;
+      applyConsent();
+    } catch {
+      logger.error('[Sentry] Initialization failed');
     }
-  }
-
-  Sentry.captureException(error, { extra: safeContext });
+  })().finally(() => { initializing = null; });
+  return initializing;
 }
 
-/**
- * 메시지 캡처
- */
-function captureMessage(message, level = 'info') {
-  if (!isInitialized || !Sentry) {
-    logger.log(`[Sentry Mock] ${level}: ${message}`);
-    return;
+async function initialize() {
+  if (!stopObserving) {
+    stopObserving = observeTelemetryConsent('crashReports', () => {
+      applyConsent();
+      void initializeSDK();
+    });
   }
+  return initializeSDK();
+}
 
+function setUser(user) {
+  if (!Sentry) return;
+  Sentry.setUser(allowed() && user?.id ? { id: user.id } : null);
+}
+
+function captureException(error, context = {}) {
+  if (!allowed() || !Sentry) return;
+  Sentry.captureException(error, { extra: sanitizeTelemetryProperties(context) });
+}
+
+function captureMessage(message, level = 'info') {
+  if (!allowed() || !Sentry) return;
   Sentry.captureMessage(message, level);
 }
 
-/**
- * Breadcrumb 추가
- */
 function addBreadcrumb(breadcrumb) {
-  if (!isInitialized || !Sentry) return;
-
-  Sentry.addBreadcrumb(sanitizeBreadcrumb(breadcrumb));
+  if (!allowed() || !Sentry) return;
+  const safe = sanitizeBreadcrumb(breadcrumb);
+  if (safe) Sentry.addBreadcrumb(safe);
 }
 
-/**
- * 태그 설정
- */
 function setTag(key, value) {
-  if (!isInitialized || !Sentry) return;
+  if (!allowed() || !Sentry || isSensitiveTelemetryKey(key)) return;
   Sentry.setTag(key, value);
 }
 
 export const SentryAdapter = {
-  name: 'sentry',
-  initialize,
-  setUser,
-  captureException,
-  captureMessage,
-  addBreadcrumb,
-  setTag,
+  name: 'sentry', initialize, setUser, captureException, captureMessage, addBreadcrumb, setTag,
 };
 
 export default SentryAdapter;

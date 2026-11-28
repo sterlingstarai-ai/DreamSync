@@ -15,6 +15,24 @@ import RemoteFlagsAdapter from '../lib/adapters/flags/remote';
 import useFeatureFlagStore from './useFeatureFlagStore';
 
 describe('useFeatureFlagStore remote sync', () => {
+  it('keeps configured server AI when an optional remote flag is disabled', async () => {
+    vi.stubEnv('VITE_AI', 'edge');
+    vi.stubEnv('VITE_FLAGS', 'remote');
+    RemoteFlagsAdapter.getFlags.mockResolvedValueOnce({ edgeAI: false });
+    await useFeatureFlagStore.getState().refreshRemoteFlags('user-1');
+    expect(setAIAdapter).toHaveBeenLastCalledWith('edge');
+  });
+  it('ignores a previous account response that arrives after logout', async () => {
+    vi.stubEnv('VITE_FLAGS', 'remote');
+    let finishOld;
+    RemoteFlagsAdapter.getFlags.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }));
+    const oldRequest = useFeatureFlagStore.getState().refreshRemoteFlags('previous-account');
+    RemoteFlagsAdapter.getFlags.mockResolvedValueOnce({ edgeAI: false });
+    await useFeatureFlagStore.getState().refreshRemoteFlags(undefined);
+    finishOld({ edgeAI: true });
+    await oldRequest;
+    expect(useFeatureFlagStore.getState().flags.edgeAI).toBe(false);
+  });
   beforeEach(() => {
     vi.unstubAllEnvs();
     vi.clearAllMocks();

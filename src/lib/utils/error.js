@@ -166,6 +166,9 @@ export async function withRetry(fn, maxRetries = 3, delay = 1000) {
       return await fn();
     } catch (error) {
       lastError = error;
+      if ([ERROR_CODES.AI_RATE_LIMIT, ERROR_CODES.AUTH_REQUIRED, ERROR_CODES.AUTH_INVALID, ERROR_CODES.VALIDATION_ERROR].includes(error?.code)) {
+        throw error;
+      }
 
       if (attempt < maxRetries) {
         await new Promise(resolve => setTimeout(resolve, delay * attempt));

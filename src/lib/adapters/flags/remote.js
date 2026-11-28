@@ -10,6 +10,7 @@
 import { DEFAULT_FLAGS } from '../../../constants/featureFlags';
 import logger from '../../utils/logger';
 import storage from '../storage';
+import SupabaseStorageAdapter from '../storage/supabase';
 
 const CACHE_TTL = 5 * 60 * 1000; // 5분
 const REQUEST_TIMEOUT_MS = 5000;
@@ -17,6 +18,23 @@ const MAX_RETRIES = 1;
 const RETRY_DELAY_MS = 250;
 
 const memoryCache = new Map();
+const cacheGenerations = new Map();
+
+function normalizeFlags(flags) {
+  return Object.fromEntries(Object.entries(DEFAULT_FLAGS).map(([key, fallback]) => [
+    key, typeof flags?.[key] === 'boolean' ? flags[key] : fallback,
+  ]));
+}
+
+async function getUserSession(userId) {
+  if (!userId || !import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_ANON_KEY) return null;
+  try {
+    const session = await SupabaseStorageAdapter.getSession();
+    return session?.user?.id === userId && session.access_token ? session : null;
+  } catch {
+    return null;
+  }
+}
 
 function toUserKey(userId) {
   return String(userId || 'anonymous');
@@ -39,11 +57,11 @@ async function fetchWithTimeout(url, options, timeoutMs = REQUEST_TIMEOUT_MS) {
 /**
  * 원격 플래그 가져오기
  */
-async function fetchRemoteFlags(userId) {
+async function fetchRemoteFlags(userId, session) {
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
   const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-  if (!supabaseUrl || !supabaseKey) {
+  if (!supabaseUrl || !supabaseKey || !session) {
     logger.warn('[RemoteFlags] Supabase not configured, using defaults');
     return DEFAULT_FLAGS;
   }
@@ -51,17 +69,13 @@ async function fetchRemoteFlags(userId) {
   let lastError = null;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
-      // TODO: Phase 2 — RLS 적용 후 user_id 쿼리 제거, JWT에서 자동 필터링
-      const query = userId
-        ? `?select=*&user_id=eq.${encodeURIComponent(userId)}`
-        : '?select=*';
+      const query = `?select=flags&user_id=eq.${encodeURIComponent(userId)}&limit=1`;
       const response = await fetchWithTimeout(
         `${supabaseUrl}/rest/v1/feature_flags${query}`,
         {
           headers: {
             'apikey': supabaseKey,
-            'Authorization': `Bearer ${supabaseKey}`,
-            ...(userId ? { 'x-user-id': userId } : {}),
+            'Authorization': `Bearer ${session.access_token}`,
           },
         },
       );
@@ -73,10 +87,7 @@ async function fetchRemoteFlags(userId) {
       const data = await response.json();
 
       if (data && data.length > 0) {
-        return {
-          ...DEFAULT_FLAGS,
-          ...data[0].flags,
-        };
+        return normalizeFlags(data[0].flags);
       }
 
       return DEFAULT_FLAGS;
@@ -98,22 +109,27 @@ async function fetchRemoteFlags(userId) {
  */
 async function getFlags(userId) {
   const key = toUserKey(userId);
+  const generation = cacheGenerations.get(key);
+  const session = await getUserSession(userId);
+  if (generation !== cacheGenerations.get(key)) return { ...DEFAULT_FLAGS };
+  if (import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY && !session) return { ...DEFAULT_FLAGS };
   const now = Date.now();
 
   // 메모리 캐시 유효성 확인
   const memory = memoryCache.get(key);
   if (memory && (now - memory.timestamp) < CACHE_TTL) {
-    return memory.flags;
+    return normalizeFlags(memory.flags);
   }
 
   // Preferences 캐시 확인
   try {
     const localCache = await storage.get(cacheKey(userId));
+    if (generation !== cacheGenerations.get(key)) return { ...DEFAULT_FLAGS };
     if (localCache) {
       const { flags, timestamp } = localCache;
       if ((now - timestamp) < CACHE_TTL) {
         memoryCache.set(key, { flags, timestamp });
-        return flags;
+        return normalizeFlags(flags);
       }
     }
   } catch {
@@ -121,7 +137,8 @@ async function getFlags(userId) {
   }
 
   // 원격에서 가져오기
-  const flags = await fetchRemoteFlags(userId);
+  const flags = await fetchRemoteFlags(userId, session);
+  if (generation !== cacheGenerations.get(key)) return { ...DEFAULT_FLAGS };
 
   // 캐시 업데이트
   memoryCache.set(key, { flags, timestamp: now });
@@ -147,6 +164,7 @@ async function isEnabled(userId, flagName) {
  * 플래그 업데이트 (서버에)
  */
 async function updateFlag(userId, flagName, value) {
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_FLAGS, flagName) || typeof value !== 'boolean') return false;
   if (!userId) {
     logger.warn('[RemoteFlags] Cannot update without userId');
     return false;
@@ -160,22 +178,24 @@ async function updateFlag(userId, flagName, value) {
     return false;
   }
 
+  const session = await getUserSession(userId);
+  if (!session) return false;
+
   try {
     // 현재 플래그 가져오기
     const currentFlags = await getFlags(userId);
     const updatedFlags = { ...currentFlags, [flagName]: value };
 
     // 서버 업데이트
-    const response = await fetch(
-      `${supabaseUrl}/rest/v1/feature_flags`,
+    const response = await fetchWithTimeout(
+      `${supabaseUrl}/rest/v1/feature_flags?on_conflict=user_id`,
       {
         method: 'POST',
         headers: {
           'apikey': supabaseKey,
-          'Authorization': `Bearer ${supabaseKey}`,
+          'Authorization': `Bearer ${session.access_token}`,
           'Content-Type': 'application/json',
           'Prefer': 'resolution=merge-duplicates',
-          'x-user-id': userId,
         },
         body: JSON.stringify({
           user_id: userId,
@@ -205,6 +225,7 @@ async function updateFlag(userId, flagName, value) {
  */
 async function clearCache(userId) {
   if (userId) {
+    cacheGenerations.set(toUserKey(userId), (cacheGenerations.get(toUserKey(userId)) || 0) + 1);
     memoryCache.delete(toUserKey(userId));
     await storage.remove(cacheKey(userId));
     return;
@@ -226,6 +247,7 @@ async function clearCache(userId) {
  */
 function _resetForTest() {
   memoryCache.clear();
+  cacheGenerations.clear();
 }
 
 export const RemoteFlagsAdapter = {

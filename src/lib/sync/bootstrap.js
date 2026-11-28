@@ -76,15 +76,17 @@ function isNewer(candidate, reference) {
  * (never-synced) or locally-newer edit survives the pull instead of being
  * silently replaced.
  */
-function mergeUserSliceByUpdatedAt(allRows, remoteRows, userId) {
+function mergeUserSliceByUpdatedAt(allRows, remoteRows, userId, naturalKey) {
   const others = allRows.filter((row) => row.userId !== userId);
   const localUserRows = allRows.filter((row) => row.userId === userId);
-  const byId = new Map(remoteRows.map((row) => [row.id, row]));
+  const keyFor = row => (naturalKey && row[naturalKey]) || row.id;
+  const byId = new Map(remoteRows.map((row) => [keyFor(row), row]));
 
   for (const local of localUserRows) {
-    const remote = byId.get(local.id);
+    const key = keyFor(local);
+    const remote = byId.get(key);
     if (!remote || isNewer(local, remote)) {
-      byId.set(local.id, local);
+      byId.set(key, remote ? { ...local, id: remote.id } : local);
     }
   }
 
@@ -128,25 +130,22 @@ function mergeCoachPlansForUser(localUserPlans = {}, remotePlans = []) {
 
 function applyRemoteBootstrap(userId, snapshot) {
   const remoteSnapshot = normalizeSnapshotForUser(snapshot, userId);
-  const rebuiltSymbols = rebuildPersonalSymbols({
-    userId,
-    dreams: remoteSnapshot.dreams,
-    existingSymbols: remoteSnapshot.personal_symbols,
-  });
-  const mergedRemoteSymbols = mergeRemoteSymbols(remoteSnapshot.personal_symbols, rebuiltSymbols);
+  const dreams = mergeUserSliceByUpdatedAt(useDreamStore.getState().dreams, remoteSnapshot.dreams, userId, 'date');
+  const symbols = mergeUserSliceByUpdatedAt(useSymbolStore.getState().symbols, remoteSnapshot.personal_symbols, userId, 'name');
+  const userSymbols = symbols.filter(symbol => symbol.userId === userId);
+  const rebuiltSymbols = rebuildPersonalSymbols({ userId, dreams, existingSymbols: userSymbols });
+  const mergedSymbols = mergeRemoteSymbols(userSymbols, rebuiltSymbols);
 
-  useDreamStore.setState((state) => ({
-    dreams: mergeUserSliceByUpdatedAt(state.dreams, remoteSnapshot.dreams, userId),
-  }));
+  useDreamStore.setState({ dreams });
   useCheckInStore.setState((state) => ({
-    logs: mergeUserSliceByUpdatedAt(state.logs, remoteSnapshot.daily_logs, userId),
+    logs: mergeUserSliceByUpdatedAt(state.logs, remoteSnapshot.daily_logs, userId, 'date'),
   }));
   useForecastStore.setState((state) => ({
-    forecasts: mergeUserSliceByUpdatedAt(state.forecasts, remoteSnapshot.forecasts, userId),
+    forecasts: mergeUserSliceByUpdatedAt(state.forecasts, remoteSnapshot.forecasts, userId, 'date'),
   }));
-  useSymbolStore.setState((state) => ({
-    symbols: mergeUserSliceByUpdatedAt(state.symbols, mergedRemoteSymbols, userId),
-  }));
+  useSymbolStore.setState({
+    symbols: [...symbols.filter(symbol => symbol.userId !== userId), ...mergedSymbols],
+  });
   useCoachPlanStore.setState((state) => ({
     plansByUser: {
       ...state.plansByUser,
@@ -179,11 +178,11 @@ function applyLocalReassignment(previousUserId, nextUserId, snapshot) {
   useCoachPlanStore.setState((state) => {
     const nextPlansByUser = { ...state.plansByUser };
     if (nextPlansByUser[previousUserId]) {
-      nextPlansByUser[nextUserId] = Object.fromEntries(
-        Object.values(snapshot.coach_plans).map((plan) => [
-          plan.date,
-          { ...plan, id: `${nextUserId}:${plan.date}`, userId: nextUserId },
-        ]),
+      nextPlansByUser[nextUserId] = mergeCoachPlansForUser(
+        nextPlansByUser[nextUserId],
+        Object.values(snapshot.coach_plans).map(plan => ({
+          ...plan, id: `${nextUserId}:${plan.date}`, userId: nextUserId,
+        })),
       );
       delete nextPlansByUser[previousUserId];
     }
@@ -204,12 +203,14 @@ function enqueueSnapshot(snapshot) {
  *   previousUserId?: string | null,
  *   nextUserId?: string | null,
  *   allowLocalPromotion?: boolean,
+ *   signal?: AbortSignal,
  * }} [params]
  */
 export async function bootstrapRemoteAccount({
   previousUserId,
   nextUserId,
   allowLocalPromotion = false,
+  signal,
 } = {}) {
   const api = getAPIAdapter();
   if (!nextUserId || api.name !== 'supabase' || typeof api.pullBootstrapData !== 'function') {
@@ -218,7 +219,8 @@ export async function bootstrapRemoteAccount({
 
   const localSourceUserId = previousUserId || nextUserId;
   const localSnapshot = getLocalSnapshots(localSourceUserId);
-  const remoteSnapshot = await api.pullBootstrapData(nextUserId);
+  const remoteSnapshot = await api.pullBootstrapData(nextUserId, { signal });
+  if (signal?.aborted) return { mode: 'cancelled' };
   const localCount = countSnapshotItems(localSnapshot);
   const remoteCount = countSnapshotItems(remoteSnapshot);
 

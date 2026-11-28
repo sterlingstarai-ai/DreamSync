@@ -25,6 +25,7 @@ export default function useAuth() {
   const signUp = useAuthStore(state => state.signUp);
   const signIn = useAuthStore(state => state.signIn);
   const signOut = useAuthStore(state => state.signOut);
+  const deleteAccount = useAuthStore(state => state.deleteAccount);
   const updateUser = useAuthStore(state => state.updateUser);
   const updateSettings = useAuthStore(state => state.updateSettings);
   const completeOnboarding = useAuthStore(state => state.completeOnboarding);
@@ -34,7 +35,7 @@ export default function useAuth() {
    */
   const handleSignUp = useCallback(async ({ email, password, name }) => {
     const result = await signUp({ email, password, name });
-    if (result.success) {
+    if (result.success && !result.requiresEmailConfirmation) {
       navigate('/onboarding');
     }
     return result;
@@ -81,6 +82,7 @@ export default function useAuth() {
     signUp: handleSignUp,
     signIn: handleSignIn,
     signOut: handleSignOut,
+    deleteAccount,
     updateUser,
     updateSettings,
     completeOnboarding: handleCompleteOnboarding,

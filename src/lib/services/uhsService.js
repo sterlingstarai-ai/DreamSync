@@ -1,3 +1,4 @@
+import { getActiveUserRows } from './userData';
 /**
  * UHS Service (Phase 4)
  *
@@ -49,7 +50,7 @@ function collectUHSData() {
   const cutoff = getDaysAgo(ANALYSIS_PERIOD.RECENT_DAYS);
 
   // 최근 7일 체크인
-  const recentCheckIns = checkInStore.logs.filter(l => l.date >= cutoff);
+  const recentCheckIns = getActiveUserRows(checkInStore.logs).filter(l => l.date >= cutoff);
 
   // 수면 데이터
   const sleepData = recentCheckIns
@@ -74,7 +75,7 @@ function collectUHSData() {
     : null;
 
   // 꿈 데이터
-  const recentDreams = dreamStore.dreams.filter(d => d.date >= cutoff);
+  const recentDreams = getActiveUserRows(dreamStore.dreams).filter(d => d.date >= cutoff);
   const dreamIntensities = recentDreams
     .filter(d => d.analysis?.intensity)
     .map(d => d.analysis.intensity);
@@ -97,7 +98,7 @@ function collectUHSData() {
     .map(c => c.condition);
 
   // 예측 정확도 (null과 undefined 모두 제외)
-  const recentForecasts = forecastStore.forecasts
+  const recentForecasts = getActiveUserRows(forecastStore.forecasts)
     .filter(f => f.date >= cutoff && f.accuracy != null);
 
   const avgAccuracy = recentForecasts.length > 0
@@ -154,8 +155,8 @@ export function getUHSTrend() {
   const recentCutoff = getDaysAgo(ANALYSIS_PERIOD.RECENT_DAYS);
   const olderCutoff = getDaysAgo(ANALYSIS_PERIOD.COMPARISON_DAYS);
 
-  const recent7 = checkInStore.logs.filter(l => l.date >= recentCutoff);
-  const older7 = checkInStore.logs.filter(
+  const recent7 = getActiveUserRows(checkInStore.logs).filter(l => l.date >= recentCutoff);
+  const older7 = getActiveUserRows(checkInStore.logs).filter(
     l => l.date >= olderCutoff && l.date < recentCutoff
   );
 
@@ -187,8 +188,8 @@ export function getComponentTrends() {
   const recentCutoff = getDaysAgo(ANALYSIS_PERIOD.RECENT_DAYS);
   const olderCutoff = getDaysAgo(ANALYSIS_PERIOD.COMPARISON_DAYS);
 
-  const recent7 = checkInStore.logs.filter(l => l.date >= recentCutoff);
-  const older7 = checkInStore.logs.filter(
+  const recent7 = getActiveUserRows(checkInStore.logs).filter(l => l.date >= recentCutoff);
+  const older7 = getActiveUserRows(checkInStore.logs).filter(
     l => l.date >= olderCutoff && l.date < recentCutoff
   );
 
@@ -214,8 +215,8 @@ export function getComponentTrends() {
   const stressTrend = calculateTrend(recentStress, olderStress);
 
   // 꿈 트렌드
-  const recentDreams = dreamStore.dreams.filter(d => d.date >= recentCutoff);
-  const olderDreams = dreamStore.dreams.filter(
+  const recentDreams = getActiveUserRows(dreamStore.dreams).filter(d => d.date >= recentCutoff);
+  const olderDreams = getActiveUserRows(dreamStore.dreams).filter(
     d => d.date >= olderCutoff && d.date < recentCutoff
   );
   const dreamTrend = recentDreams.length > olderDreams.length ? 'up' :

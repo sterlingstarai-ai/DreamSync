@@ -1,11 +1,11 @@
 /**
  * 주간 리포트 페이지
  */
-import { useMemo, useCallback, useEffect, useRef } from 'react';
+import { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   BarChart3, Moon, Calendar, TrendingUp, TrendingDown,
-  Minus, Plus, Sparkles, AlertTriangle, Share2
+  Minus, Plus, Sparkles, AlertTriangle, Share2, ImageDown
 } from 'lucide-react';
 import {
   PageContainer, PageHeader, Card, EmptyState, Button, useToast
@@ -20,15 +20,17 @@ import useAuthStore from '../store/useAuthStore';
 import useGoalStore from '../store/useGoalStore';
 import useCoachPlanStore from '../store/useCoachPlanStore';
 import analytics from '../lib/adapters/analytics';
+import ShareCardModal from '../components/share/ShareCardModal';
+import { buildWeeklyShareCard } from '../lib/share/shareCard';
 
 export default function WeeklyReport() {
   const navigate = useNavigate();
   const toast = useToast();
+  const [shareCard, setShareCard] = useState(null);
   const userId = useAuthStore(state => state.user?.id || null);
   const {
     dreams,
     recentDreams,
-    symbols,
     error: dreamError,
     clearError: clearDreamError,
   } = useDreams();
@@ -46,6 +48,9 @@ export default function WeeklyReport() {
     clearError: clearForecastError,
   } = useForecast();
   const getWeeklyProgress = useGoalStore(state => state.getWeeklyProgress);
+  // 목표값 슬라이스를 직접 구독한다. 이게 없으면 +/- 로 스토어를 바꿔도 리렌더가 일어나지 않아
+  // 화면이 새로고침 전까지 옛 목표값에 머문다(과거 결함 지점).
+  const userGoals = useGoalStore(state => (userId ? state.goalsByUser?.[userId] : null));
   const updateGoals = useGoalStore(state => state.updateGoals);
   const getSuggestedGoals = useGoalStore(state => state.getSuggestedGoals);
   const applySuggestedGoals = useGoalStore(state => state.applySuggestedGoals);
@@ -112,21 +117,23 @@ export default function WeeklyReport() {
   }, [recentLogs]);
 
   // 심볼 통계
-  const topSymbols = symbols.slice(0, 5);
+  const topSymbols = useMemo(() => {
+    const counts = new Map();
+    recentDreams.forEach(dream => (dream.analysis?.symbols || []).forEach(symbol => {
+      counts.set(symbol.name, (counts.get(symbol.name) || 0) + 1);
+    }));
+    return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([name, count]) => ({ name, count }));
+  }, [recentDreams]);
 
   const goalProgress = useMemo(() => {
     if (!userId) {
-      return {
-        goals: {},
-        metrics: {},
-        progress: {},
-      };
+      return { goals: {}, metrics: {}, progress: {} };
     }
-    return getWeeklyProgress(userId, {
-      logs: recentLogs,
-      dreams: recentDreams,
-    });
-  }, [userId, getWeeklyProgress, recentLogs, recentDreams]);
+    const computed = getWeeklyProgress(userId, { logs: recentLogs, dreams: recentDreams });
+    // 구독 중인 목표 슬라이스를 결과에 합쳐, 목표 변경이 즉시 화면에 반영되게 한다.
+    return { ...computed, goals: { ...computed.goals, ...(userGoals || {}) } };
+  }, [userId, getWeeklyProgress, recentLogs, recentDreams, userGoals]);
 
   const achievedGoalCount = useMemo(() => {
     const progressValues = Object.values(goalProgress.progress || {});
@@ -204,8 +211,8 @@ export default function WeeklyReport() {
           share_method: 'navigator_share',
         });
         return;
-      } catch {
-        // user cancelled or share failed — fall through to clipboard
+      } catch (error) {
+        if (error.name === 'AbortError') return;
       }
     }
 
@@ -228,9 +235,26 @@ export default function WeeklyReport() {
           subtitle={`${formatDate(weekDays[0])} - ${formatDate(weekDays[6])}`}
           rightAction={
             hasEnoughData ? (
-              <button onClick={handleShare} className="p-2 rounded-lg hover:bg-[var(--bg-tertiary)] transition-colors">
-                <Share2 className="w-5 h-5 text-[var(--text-muted)]" />
+              <div className="flex items-center gap-1">
+              <button
+                onClick={() => setShareCard(buildWeeklyShareCard({
+                  period: `${formatDate(weekDays[0])} - ${formatDate(weekDays[6])}`,
+                  dreamCount: recentDreams.length,
+                  averageCondition: checkInStats.averageCondition,
+                  days: conditionByDay,
+                  symbols: topSymbols,
+                }))}
+                aria-label="주간 리포트 이미지 만들기"
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg hover:bg-[var(--bg-tertiary)]"
+              ><ImageDown className="w-5 h-5" aria-hidden="true" /></button>
+              <button
+                onClick={handleShare}
+                aria-label="주간 리포트 공유"
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-tertiary)]"
+              >
+                <Share2 className="w-5 h-5 text-[var(--text-muted)]" aria-hidden="true" />
               </button>
+              </div>
             ) : null
           }
         />
@@ -365,10 +389,10 @@ export default function WeeklyReport() {
                       <button
                         key={symbol.name}
                         onClick={() => navigate('/symbols')}
-                        className="px-4 py-2 rounded-xl bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
+                        className="rounded-xl bg-blue-50 px-4 py-2 text-[var(--action-contrast)] transition-colors hover:bg-blue-100"
                       >
                         <span className="font-medium">{symbol.name}</span>
-                        <span className="text-xs ml-2 text-violet-400/70">
+                        <span className="ml-2 text-xs text-[var(--action-contrast)]">
                           {symbol.count}회
                         </span>
                       </button>
@@ -454,13 +478,13 @@ export default function WeeklyReport() {
                       실천률이 낮았던 날: <strong className="text-[var(--text-primary)]">{experimentSummary.lowCompletionDays}일</strong>
                     </p>
                     <p className="text-sm text-[var(--text-secondary)]">
-                      실천율 높은 날 평균 컨디션: <strong className="text-emerald-300">{experimentSummary.avgConditionHighCompletion || 0}/5</strong>
+                      실천율 높은 날 평균 컨디션: <strong className="text-[var(--status-success-contrast)]">{experimentSummary.avgConditionHighCompletion || 0}/5</strong>
                     </p>
                     <p className="text-sm text-[var(--text-secondary)]">
-                      실천율 낮은 날 평균 컨디션: <strong className="text-amber-300">{experimentSummary.avgConditionLowCompletion || 0}/5</strong>
+                      실천율 낮은 날 평균 컨디션: <strong className="text-[var(--status-warning)]">{experimentSummary.avgConditionLowCompletion || 0}/5</strong>
                     </p>
                     <p className="text-sm text-[var(--text-secondary)]">
-                      차이: <strong className={experimentSummary.improvement >= 0 ? 'text-emerald-300' : 'text-red-300'}>
+                      차이: <strong className={experimentSummary.improvement >= 0 ? 'text-[var(--status-success-contrast)]' : 'text-[var(--status-error)]'}>
                         {experimentSummary.improvement > 0 ? '+' : ''}{experimentSummary.improvement}
                       </strong>
                     </p>
@@ -471,7 +495,7 @@ export default function WeeklyReport() {
                           {experimentSummary.topHelpfulActions.map((item) => (
                             <span
                               key={item.action}
-                              className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs text-emerald-300"
+                              className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs text-[var(--status-success-contrast)]"
                             >
                               {item.action} · {item.helpfulCount}회
                             </span>
@@ -500,11 +524,11 @@ export default function WeeklyReport() {
                       최근 7일 활성 일수: <strong className="text-[var(--text-primary)]">{coachPlanStats.activeDays}일</strong>
                     </p>
                     <p className="text-sm text-[var(--text-secondary)]">
-                      완료 태스크: <strong className="text-emerald-300">{coachPlanStats.completedTasks}개</strong>
+                      완료 태스크: <strong className="text-[var(--status-success-contrast)]">{coachPlanStats.completedTasks}개</strong>
                       {' '}/ {coachPlanStats.totalTasks}개
                     </p>
                     <p className="text-sm text-[var(--text-secondary)]">
-                      이행률: <strong className={coachPlanStats.completionRate >= 60 ? 'text-emerald-300' : 'text-amber-300'}>
+                      이행률: <strong className={coachPlanStats.completionRate >= 60 ? 'text-[var(--status-success-contrast)]' : 'text-[var(--status-warning)]'}>
                         {coachPlanStats.completionRate}%
                       </strong>
                     </p>
@@ -520,8 +544,8 @@ export default function WeeklyReport() {
               </h2>
               <Card variant="gradient" padding="lg">
                 <div className="flex gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-violet-500/20 flex items-center justify-center flex-shrink-0">
-                    <Sparkles className="w-5 h-5 text-violet-400" />
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0">
+                    <Sparkles className="w-5 h-5 text-[var(--action-primary)]" />
                   </div>
                   <div>
                     {generateInsight(checkInStats, recentDreams.length, emotionStats)}
@@ -534,6 +558,7 @@ export default function WeeklyReport() {
       </PageContainer>
 
       <BottomNav />
+      {shareCard && <ShareCardModal card={shareCard} onClose={() => setShareCard(null)} />}
     </>
   );
 }
@@ -598,11 +623,11 @@ function GoalProgressCard({ label, unit, goalKey, progress, onAdjust }) {
 
       <div className="h-2 rounded-full bg-[var(--bg-tertiary)] overflow-hidden">
         <div
-          className={`h-full ${progress.achieved ? 'bg-emerald-500' : 'bg-violet-500'}`}
+          className={`h-full ${progress.achieved ? 'bg-emerald-500' : 'bg-[var(--action-primary)]'}`}
           style={{ width: `${rate}%` }}
         />
       </div>
-      <p className={`text-xs mt-2 ${progress.achieved ? 'text-emerald-300' : 'text-[var(--text-muted)]'}`}>
+      <p className={`text-xs mt-2 ${progress.achieved ? 'text-[var(--status-success-contrast)]' : 'text-[var(--text-muted)]'}`}>
         {progress.achieved ? '목표 달성' : `달성률 ${rate}%`}
       </p>
     </Card>

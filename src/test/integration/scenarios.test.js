@@ -14,6 +14,27 @@ import useSymbolStore from '../../store/useSymbolStore';
 import useFeatureFlagStore from '../../store/useFeatureFlagStore';
 import useSettingsStore from '../../store/useSettingsStore';
 
+// mock AI service — 즉시 반환, 네트워크 불필요
+vi.mock('../../lib/ai/service', () => ({
+  analyzeDream: vi.fn().mockResolvedValue({
+    symbols: [
+      { name: '비행', meaning: '자유를 향한 욕구', frequency: 1 },
+    ],
+    emotions: [{ name: '설레는', intensity: 7 }],
+    themes: ['자유', '모험'],
+    intensity: 7,
+    interpretation: '자유를 향한 무의식의 표현입니다.',
+    actionSuggestion: '새로운 도전을 시도해보세요.',
+  }),
+  generateForecast: vi.fn().mockResolvedValue({
+    condition: 4,
+    confidence: 60,
+    summary: '활력 넘치는 하루가 예상됩니다.',
+    risks: [],
+    suggestions: ['야외 활동을 추천합니다.'],
+  }),
+}));
+
 const TEST_USER = 'scenario-test-user';
 
 describe('시나리오: AI 응답 파싱 실패 → graceful 처리', () => {
@@ -137,26 +158,7 @@ describe('시나리오: Feature Flags 전부 OFF → 핵심 플로우 정상', (
 });
 
 describe('시나리오: 오프라인 전체 플로우 (mock AI)', () => {
-  // mock AI service — 즉시 반환, 네트워크 불필요
-  vi.mock('../../lib/ai/service', () => ({
-    analyzeDream: vi.fn().mockResolvedValue({
-      symbols: [
-        { name: '비행', meaning: '자유를 향한 욕구', frequency: 1 },
-      ],
-      emotions: [{ name: '설레는', intensity: 7 }],
-      themes: ['자유', '모험'],
-      intensity: 7,
-      interpretation: '자유를 향한 무의식의 표현입니다.',
-      actionSuggestion: '새로운 도전을 시도해보세요.',
-    }),
-    generateForecast: vi.fn().mockResolvedValue({
-      condition: 4,
-      confidence: 60,
-      summary: '활력 넘치는 하루가 예상됩니다.',
-      risks: [],
-      suggestions: ['야외 활동을 추천합니다.'],
-    }),
-  }));
+
 
   beforeEach(() => {
     useDreamStore.getState().reset();

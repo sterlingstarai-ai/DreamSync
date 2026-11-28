@@ -3,7 +3,7 @@
  */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Mail, Lock, User, Moon, ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Lock, Mail, Moon, User } from 'lucide-react';
 import { Button, Input } from '../../components/common';
 import useAuth from '../../hooks/useAuth';
 
@@ -14,6 +14,7 @@ export default function Signup() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
+  const [confirmationEmail, setConfirmationEmail] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -38,40 +39,66 @@ export default function Signup() {
     const result = await signUp({ email, password, name });
     if (!result.success) {
       setError(result.error || '회원가입에 실패했습니다.');
+    } else if (result.requiresEmailConfirmation) {
+      setConfirmationEmail(result.email || email);
+      setPassword('');
+      setConfirmPassword('');
     }
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-primary)]">
-      {/* Header */}
-      <header className="safe-area-top px-4 py-4">
-        <Link
-          to="/login"
-          className="inline-flex items-center gap-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          <span>돌아가기</span>
-        </Link>
-      </header>
+    <main className="auth-shell min-h-[100dvh]">
+      <div className="auth-layout min-h-[100dvh]">
+        <section className="auth-story" aria-labelledby="signup-intro-title">
+          <div className="flex items-center gap-3">
+            <div className="auth-brand-mark" aria-hidden="true">
+              <Moon className="w-6 h-6" />
+            </div>
+            <p className="text-sm font-semibold text-[var(--ink-primary)]">DreamSync</p>
+          </div>
 
-      {/* Content */}
-      <div className="flex-1 flex flex-col items-center justify-center px-6 py-8">
-        {/* Logo */}
-        <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-violet-600 to-blue-500 flex items-center justify-center shadow-lg shadow-violet-500/30 mb-6">
-          <Moon className="w-8 h-8 text-white" />
-        </div>
+          <h1 id="signup-intro-title" className="auth-display">
+            <span className="block">나를 이해하는</span>
+            <span className="block whitespace-nowrap">기록의 시작.</span>
+          </h1>
+          <p className="max-w-[34rem] text-[1.0625rem] leading-7 text-[var(--ink-secondary)]">
+            매일 완벽하게 쓰지 않아도 괜찮아요. 짧은 기록이 쌓이면 나만의 수면과 감정 흐름이 보이기 시작합니다.
+          </p>
+          <div className="auth-benefits" aria-label="시작 안내">
+            <div className="auth-benefit">
+              <span className="auth-benefit-icon" aria-hidden="true"><Check className="w-4 h-4" /></span>
+              <span>첫 기록은 1분 안에 완료</span>
+            </div>
+            <div className="auth-benefit">
+              <span className="auth-benefit-icon" aria-hidden="true"><Check className="w-4 h-4" /></span>
+              <span>기록은 언제든 직접 관리</span>
+            </div>
+          </div>
+        </section>
 
-        {/* Title */}
-        <h1 className="text-2xl font-bold text-[var(--text-primary)] mb-2">
-          회원가입
-        </h1>
-        <p className="text-[var(--text-secondary)] text-center mb-8">
-          DreamSync와 함께 시작해보세요
-        </p>
+        <section className="auth-panel" aria-labelledby="signup-title">
+          <Link
+            to="/login"
+            className="mb-6 inline-flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            로그인으로
+          </Link>
 
-        {/* Signup Form */}
-        <form onSubmit={handleSubmit} className="w-full max-w-sm space-y-4">
+          <div className="mb-7">
+            <p className="page-header-eyebrow mb-2">가볍게 시작해보세요</p>
+            <h2 id="signup-title" className="text-[1.75rem] font-bold tracking-[-0.025em]">회원가입</h2>
+            <p className="mt-2 text-sm">기록을 안전하게 이어볼 기본 정보를 입력해주세요.</p>
+          </div>
+
+          {confirmationEmail && <div role="status" className="mb-5 rounded-xl bg-blue-50 p-4 text-sm text-[var(--action-contrast)]">
+            <p className="font-semibold">이메일을 확인해주세요</p>
+            <p className="mt-2 break-words">{confirmationEmail}로 보낸 인증 링크를 연 뒤 로그인해주세요. 메일이 보이지 않으면 스팸함도 확인해주세요.</p>
+            <Link to="/login" className="mt-2 inline-flex min-h-11 items-center font-semibold">로그인하기</Link>
+          </div>}
+          <form id="signup-form" onSubmit={handleSubmit} className="w-full space-y-4">
           <Input
+            label="이름 (선택)"
             type="text"
             placeholder="이름 (선택)"
             value={name}
@@ -81,6 +108,7 @@ export default function Signup() {
           />
 
           <Input
+            label="이메일"
             type="email"
             placeholder="이메일"
             value={email}
@@ -90,6 +118,7 @@ export default function Signup() {
           />
 
           <Input
+            label="비밀번호"
             type="password"
             placeholder="비밀번호 (6자 이상)"
             value={password}
@@ -99,6 +128,7 @@ export default function Signup() {
           />
 
           <Input
+            label="비밀번호 확인"
             type="password"
             placeholder="비밀번호 확인"
             value={confirmPassword}
@@ -108,7 +138,7 @@ export default function Signup() {
           />
 
           {error && (
-            <p className="text-sm text-red-400 text-center">{error}</p>
+            <p className="rounded-xl bg-red-50 px-3 py-2.5 text-sm text-[var(--status-error)]" role="alert">{error}</p>
           )}
 
           <Button
@@ -117,31 +147,29 @@ export default function Signup() {
             size="lg"
             loading={isLoading}
           >
-            가입하기
+            가입하기 <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Button>
-        </form>
 
-        {/* Terms */}
-        <p className="mt-6 text-xs text-[var(--text-muted)] text-center max-w-xs">
+          <p className="mt-5 text-center text-xs text-[var(--text-muted)]">
           가입하면 DreamSync의{' '}
-          <span className="text-violet-400">서비스 이용약관</span>과{' '}
-          <span className="text-violet-400">개인정보 처리방침</span>에
+            <span className="font-medium text-[var(--text-secondary)]">서비스 이용약관</span>과{' '}
+            <span className="font-medium text-[var(--text-secondary)]">개인정보 처리방침</span>에
           동의하는 것으로 간주됩니다.
-        </p>
-      </div>
+          </p>
 
-      {/* Footer */}
-      <div className="px-6 py-8 text-center safe-area-bottom">
-        <p className="text-[var(--text-secondary)]">
+          <p className="mt-6 text-center text-sm text-[var(--text-secondary)]">
           이미 계정이 있으신가요?{' '}
           <Link
             to="/login"
-            className="text-violet-400 font-medium hover:text-violet-300 transition-colors"
+              className="font-semibold text-[var(--action-primary)] hover:text-[var(--action-hover)]"
           >
             로그인
           </Link>
-        </p>
+          </p>
+        </form>
+        <Link to="/privacy" className="mt-4 flex min-h-11 items-center justify-center text-sm text-[var(--action-primary)]">개인정보 안내</Link>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }

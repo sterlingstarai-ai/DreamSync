@@ -1,3 +1,4 @@
+import { createDeletedRecord } from '../lib/sync/deletion';
 /**
  * 체크인 데이터 상태 관리 스토어
  * 1단계: 로컬 스토리지 기반
@@ -8,10 +9,9 @@ import { generateId } from '../lib/utils/id';
 import { getTodayString, getRecentDays, toDateString } from '../lib/utils/date';
 import { zustandStorage } from '../lib/adapters/storage';
 import analytics from '../lib/adapters/analytics';
-import { createSyncMetadata } from '../lib/sync/metadata';
+import { createSyncMetadata, createUpdatedSyncMetadata } from '../lib/sync/metadata';
 import { queueDelete, queueUpsert } from '../lib/offline/syncHelpers';
 
-const MAX_CHECKINS = 365;
 
 const useCheckInStore = create(
   persist(
@@ -66,8 +66,9 @@ const useCheckInStore = create(
           return updated;
         }
 
+        const tombstone = get().logs.find(log => log.userId === userId && log.date === today && log.deletedAt);
         const log = {
-          id: generateId(),
+          id: tombstone?.id || generateId(),
           userId,
           date: today,
           condition,
@@ -77,11 +78,11 @@ const useCheckInStore = create(
           note: note || null,
           sleep: sleep || null,
           createdAt: new Date().toISOString(),
-          ...createSyncMetadata(),
+          ...createUpdatedSyncMetadata(tombstone),
         };
 
         set((state) => ({
-          logs: [log, ...state.logs].slice(0, MAX_CHECKINS),
+          logs: [log, ...state.logs.filter(row => row.id !== log.id)],
           isLoading: false,
         }));
         queueUpsert('daily_logs', log);
@@ -102,7 +103,7 @@ const useCheckInStore = create(
       updateCheckIn: (logId, updates) => {
         set((state) => ({
           logs: state.logs.map(log =>
-            log.id === logId
+            log.id === logId && !log.deletedAt
               ? { ...log, ...updates, ...createSyncMetadata(updates) }
               : log
           ),
@@ -121,13 +122,13 @@ const useCheckInStore = create(
        * @param {string} logId
        */
       deleteCheckIn: (logId) => {
-        const existing = get().logs.find(log => log.id === logId);
+        const existing = get().getLogById(logId);
+        if (!existing) return;
+        const deleted = createDeletedRecord('daily_logs', existing);
         set((state) => ({
-          logs: state.logs.filter(log => log.id !== logId),
+          logs: state.logs.map(log => log.id === logId ? deleted : log),
         }));
-        if (existing) {
-          queueDelete('daily_logs', existing);
-        }
+        queueDelete('daily_logs', deleted);
       },
 
       /**

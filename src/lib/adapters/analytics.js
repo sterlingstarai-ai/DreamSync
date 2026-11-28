@@ -8,6 +8,7 @@
  */
 import logger from '../utils/logger';
 import MixpanelAnalyticsAdapter from './analytics/mixpanel';
+import { isTelemetryAllowed, sanitizeTelemetryProperties } from './analytics/privacy';
 
 /**
  * Analytics Adapter 인터페이스
@@ -105,6 +106,9 @@ const adapters = {
 let currentAdapter = MockAnalyticsAdapter;
 
 function activateAdapter(adapter, type) {
+  if (currentAdapter === MixpanelAdapter && adapter !== MixpanelAdapter) {
+    MixpanelAnalyticsAdapter.deactivate();
+  }
   currentAdapter = adapter;
   try {
     if (typeof currentAdapter.initialize === 'function') {
@@ -134,23 +138,32 @@ export function setAnalyticsAdapter(type) {
  */
 export const analytics = {
   // 사용자 식별
-  identify: (userId, traits = {}) => currentAdapter.identify(userId, traits),
+  identify: (userId, traits = {}) => {
+    if (isTelemetryAllowed('analytics')) currentAdapter.identify(userId, sanitizeTelemetryProperties(traits));
+  },
 
   // 이벤트 트래킹
-  track: (event, properties) => currentAdapter.track(event, properties),
+  track: (event, properties) => {
+    if (isTelemetryAllowed('analytics')) currentAdapter.track(event, sanitizeTelemetryProperties(properties));
+  },
 
   // 사용자 속성 설정
-  setUserProperties: (properties) => currentAdapter.setUserProperties(properties),
+  setUserProperties: (properties) => {
+    if (isTelemetryAllowed('analytics')) currentAdapter.setUserProperties(sanitizeTelemetryProperties(properties));
+  },
 
   setUserProperty: (key, value) => {
+    if (!isTelemetryAllowed('analytics')) return;
+    const safeValue = sanitizeTelemetryProperties({ [key]: value })[key];
     if (typeof currentAdapter.setUserProperty === 'function') {
-      currentAdapter.setUserProperty(key, value);
+      currentAdapter.setUserProperty(key, safeValue);
       return;
     }
-    currentAdapter.setUserProperties({ [key]: value });
+    currentAdapter.setUserProperties({ [key]: safeValue });
   },
 
   incrementUserProperty: (key, amount = 1) => {
+    if (!isTelemetryAllowed('analytics')) return;
     if (typeof currentAdapter.incrementUserProperty === 'function') {
       currentAdapter.incrementUserProperty(key, amount);
       return;

@@ -7,6 +7,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DreamAnalysisSchema, ForecastPredictionSchema } from '../../ai/schemas';
 import storage from '../storage';
 
+vi.mock('../analytics/sentry', () => ({ default: { setTag: vi.fn(), captureException: vi.fn() } }));
+
 // ─── Mock 설정 ──────────────────────────────────────
 
 // mock AI 모듈을 먼저 mock (지연 제거)
@@ -161,16 +163,19 @@ describe('EdgeAIAdapter', () => {
     expect(validation.success).toBe(true);
   });
 
-  it('VITE_EDGE_FUNCTION_URL 미설정 → AI_UNAVAILABLE 즉시', async () => {
-    // 환경변수 제거
-    vi.stubEnv('VITE_EDGE_FUNCTION_URL', '');
+  it('forwards recentLogs from the AI service to the forecast payload', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true, status: 200, json: async () => ({ success: true, data: VALID_FORECAST }),
+    });
+    const logs = [{ condition: 2, stressLevel: 4 }];
+    await EdgeAIAdapter.generateForecast({ recentLogs: logs });
+    expect(JSON.parse(globalThis.fetch.mock.calls[0][1].body).payload.recentCheckIns).toEqual(logs);
+  });
 
-    // 모듈을 다시 로드해야 빈 URL이 반영됨
-    // 대신, 직접 내부 로직 테스트: URL 없으면 에러
-    // EdgeAIAdapter는 이미 로드됐으므로 EDGE_URL은 이전 값
-    // → callEdgeFunction이 URL 체크하는 것은 모듈 로드 시점에 결정됨
-    // 이 테스트는 환경변수가 빈 문자열인 빌드를 시뮬레이션
-    // 실제로는 mock AI가 기본값이므로 edge adapter가 호출되지 않음
-    expect(true).toBe(true); // 환경변수 미설정 시 mock adapter가 사용되는 것이 올바른 동작
+  it('does not hide configured server failures with a mock result', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      ok: false, status: 503, json: async () => ({ error: { code: 'AI_UNAVAILABLE', message: 'AI 서비스가 아직 설정되지 않았습니다.' } }),
+    });
+    await expect(EdgeAIAdapter.analyzeDream('충분히 긴 꿈 기록입니다.')).rejects.toThrow('아직 설정되지 않았습니다');
   });
 });

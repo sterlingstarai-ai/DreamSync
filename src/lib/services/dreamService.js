@@ -1,3 +1,4 @@
+import { getActiveUserRows } from './userData';
 /**
  * Dream Service
  *
@@ -125,7 +126,7 @@ export function exportDreams(userId) {
   return {
     exportedAt: new Date().toISOString(),
     version: '1.1',
-    dreams: userId ? all.filter(d => d.userId === userId) : all,
+    dreams: getActiveUserRows(all, userId),
   };
 }
 
